@@ -2,9 +2,9 @@
 import time
 import re
 import questionary
-import subprocess # Added for executing player/downloader
-import os # Added for path manipulation, especially for download filename
-import sys # Used for stderr for warnings
+import subprocess
+import os
+import sys
 from typing import List, Dict, Any, Optional
 
 from . import config
@@ -24,28 +24,21 @@ def _get_filename_from_url(url: str) -> str:
     # Clean up any potential URL encoding artifacts or unwanted characters
     return filename.replace('%20', ' ').replace('+', ' ')
 
-def _execute_command(command: List[str], description: str):
+def _execute_command(command: List[str], description: str, blocking: bool = False):
     """Helper to execute an external command."""
     print(f"\nAttempting to {description} with command: {' '.join(command)}")
     try:
-        # Using Popen to allow the CLI to return while player/downloader runs in background
-        # For `mpv`, we typically want it to run detached.
-        # For `aria2c` or `curl`, we might want to see its output or wait.
-        # This simplified version just runs it. More advanced handling (e.g., waiting for downloads)
-        # would require more complex Popen management or os.system() for simple detach.
-
-        # For player, run detached if possible. For downloader, we usually want to see output.
-        if description.startswith("play"):
+        if blocking:
+            subprocess.run(command, check=True) # Blocks until command finishes
+            print(f"{description.capitalize()} complete.")
+        else: # Non-blocking for play actions, previously using Popen
             # Use subprocess.DEVNULL for stdout/stderr to detach gracefully
             # On Windows, creationflags=subprocess.DETACHED_PROCESS can be used
             # On POSIX, explicit double-fork or system-specific daemonizing might be needed.
             # For cross-platform simplicity, just detach I/O and let it run.
             subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                             stdin=subprocess.DEVNULL, close_fds=True) # close_fds for non-windows
+                             stdin=subprocess.DEVNULL, close_fds=True, start_new_session=True)
             print(f"{description.capitalize()} initiated. It might be running in the background.")
-        else: # For download, we often want to see progress
-            subprocess.run(command, check=True)
-            print(f"{description.capitalize()} complete.")
 
     except FileNotFoundError:
         print(f"Error: {command[0]} not found. Please check your config.toml 'path' setting and ensure it's in your PATH.", file=sys.stderr)
@@ -57,17 +50,23 @@ def _execute_command(command: List[str], description: str):
         print(f"An unexpected error occurred during {description}: {e}", file=sys.stderr)
 
 
-def play_link(link: str):
+def play_link(link: str, blocking: bool = True): # Added blocking parameter
     """Plays a given direct link using the configured player."""
     player_settings = config.get_player_settings()
     player_path = player_settings["path"]
     player_args = player_settings["args"].split() if player_settings["args"] else []
 
     command = [player_path] + player_args + [link]
-    _execute_command(command, "play link")
+    _execute_command(command, "play link", blocking=blocking)
+
+def play_all_links(links: List[str]):
+    """Plays all given direct links sequentially, blocking between each."""
+    for i, link in enumerate(links):
+        print(f"\n--- Playing link {i+1}/{len(links)} ---")
+        play_link(link, blocking=True) # Ensure each call blocks
 
 def download_link(link: str):
-    """Downloads a given direct link using the configured downloader."""
+    """Downloads a single direct link using the configured downloader."""
     downloader_settings = config.get_downloader_settings()
     downloader_path = downloader_settings["path"]
     downloader_args = downloader_settings["args"].split() if downloader_settings["args"] else []
@@ -79,70 +78,204 @@ def download_link(link: str):
     
     if default_downloader == "aria2c":
         command += downloader_args + [link]
-        # aria2c can infer filename, or we can use --out=filename
         if "--out" not in downloader_args and "-o" not in downloader_args:
             command += [f"--out={filename}"]
     elif default_downloader == "curl":
-        # curl requires -o for output filename
         command += downloader_args + [link]
-        if "-o" not in downloader_args: # ensure -o is present, or add it
+        if "-o" not in downloader_args:
             command += ["-o", filename]
         elif "-o" in downloader_args and downloader_args.index("-o") == len(downloader_args) -1:
-            # If -o is the last arg, it expects the filename next, so add it
             command += [filename]
     else:
         print(f"Error: Unsupported downloader '{default_downloader}'. Please check your config.toml.", file=sys.stderr)
         return
 
-    _execute_command(command, f"download link to {filename}")
+    _execute_command(command, f"download link to {filename}", blocking=True) # Downloads should block
+
+def download_all_links(links: List[str]):
+    """Downloads all given direct links in a single command if possible, otherwise sequentially."""
+    downloader_settings = config.get_downloader_settings()
+    downloader_path = downloader_settings["path"]
+    downloader_args = downloader_settings["args"].split() if downloader_settings["args"] else []
+    default_downloader = downloader_settings["default"]
+
+    command: List[str] = [downloader_path]
+
+    if default_downloader == "aria2c":
+        command += downloader_args + links # aria2c takes multiple URLs directly
+        # aria2c defaults to saving with remote filename, no need for -o unless specific names
+        # If user has explicit -o in args, they probably want to name the first file, or assume it's one.
+        # For simplicity, if multiple links, assume default filename behavior for aria2c.
+    elif default_downloader == "curl":
+        command += downloader_args
+        # curl requires -O for remote filenames for multiple URLs
+        # or explicit -o for each. -O is simpler here.
+        if "-o" not in downloader_args and "-O" not in downloader_args:
+            command.append("-O") # Save with remote filename for all
+        command += links
+    else:
+        print(f"Error: Unsupported downloader '{default_downloader}'. Please check your config.toml.", file=sys.stderr)
+        return
+
+    _execute_command(command, f"download {len(links)} links", blocking=True) # Download all should block
 
 
-def _process_single_link_action(link: str):
-    """Determines action for a single link based on default_action config."""
+def _copy_link_to_clipboard(link: str):
+    """Copies a single link to the system clipboard."""
+    try:
+        if sys.platform == "win32":
+            subprocess.run(["clip"], input=link.encode('utf-8'), check=True)
+        elif sys.platform == "darwin":
+            subprocess.run(["pbcopy"], input=link.encode('utf-8'), check=True)
+        else: # Linux/WSL, usually requires xclip or xsel
+            try:
+                subprocess.run(["xclip", "-selection", "clipboard"], input=link.encode('utf-8'), check=True)
+            except FileNotFoundError:
+                subprocess.run(["xsel", "--clipboard", "--input"], input=link.encode('utf-8'), check=True)
+        print("Link copied to clipboard.")
+    except FileNotFoundError:
+        print("Clipboard tool not found (e.g., 'xclip' or 'xsel' on Linux). Link not copied.", file=sys.stderr)
+    except Exception as e:
+        print(f"Error copying link to clipboard: {e}", file=sys.stderr)
+
+def _copy_multiple_links_to_clipboard(links: List[str]):
+    """Copies multiple links (each on a new line) to the system clipboard."""
+    all_links_str = "\n".join(links)
+    try:
+        if sys.platform == "win32":
+            subprocess.run(["clip"], input=all_links_str.encode('utf-8'), check=True)
+        elif sys.platform == "darwin":
+            subprocess.run(["pbcopy"], input=all_links_str.encode('utf-8'), check=True)
+        else:
+            try:
+                subprocess.run(["xclip", "-selection", "clipboard"], input=all_links_str.encode('utf-8'), check=True)
+            except FileNotFoundError:
+                subprocess.run(["xsel", "--clipboard", "--input"], input=all_links_str.encode('utf-8'), check=True)
+        print(f"{len(links)} links copied to clipboard.")
+    except FileNotFoundError:
+        print("Clipboard tool not found. Links not copied.", file=sys.stderr)
+    except Exception as e:
+        print(f"Error copying links to clipboard: {e}", file=sys.stderr)
+
+# --- New Menu Functions ---
+
+def _show_play_menu(links: List[str]):
+    """Menu for playing individual or all links."""
+    choices = [
+        {"name": f"Play: {_get_filename_from_url(link)}", "value": link} for link in links
+    ]
+    if len(links) > 1:
+        choices.append({"name": "Play ALL", "value": "play_all"})
+    choices.append({"name": "Back", "value": "back"})
+
+    while True:
+        choice = questionary.select(
+            "Select a link to play:",
+            choices=choices
+        ).ask()
+
+        if choice == "play_all":
+            play_all_links(links) # Call the new play_all_links function
+            return # Exit menu after playing all (after all players finish)
+        elif choice == "back" or choice is None:
+            return # Exit menu
+        else: # Individual link selected
+            play_link(choice, blocking=True) # Ensure individual play blocks
+
+
+def _show_download_menu(links: List[str]):
+    """Menu for downloading individual or all links."""
+    choices = [
+        {"name": f"Download: {_get_filename_from_url(link)}", "value": link} for link in links
+    ]
+    if len(links) > 1:
+        choices.append({"name": "Download ALL", "value": "download_all"})
+    choices.append({"name": "Back", "value": "back"})
+
+    while True:
+        choice = questionary.select(
+            "Select a link to download:",
+            choices=choices
+        ).ask()
+
+        if choice == "download_all":
+            download_all_links(links) # Call the new download_all_links function
+            return # Exit menu after downloading all (after downloader finishes)
+        elif choice == "back" or choice is None:
+            return # Exit menu
+        else: # Individual link selected
+            download_link(choice) # Individual download already blocks
+
+
+def _show_copy_menu(links: List[str]):
+    """Menu for copying individual or all links."""
+    choices = [
+        {"name": f"Copy: {_get_filename_from_url(link)}", "value": link} for link in links
+    ]
+    if len(links) > 1:
+        choices.append({"name": "Copy ALL", "value": "copy_all"})
+    choices.append({"name": "Back", "value": "back"})
+
+    while True:
+        choice = questionary.select(
+            "Select a link to copy:",
+            choices=choices
+        ).ask()
+
+        if choice == "copy_all":
+            _copy_multiple_links_to_clipboard(links)
+            return # Exit menu after copying all
+        elif choice == "back" or choice is None:
+            return # Exit menu
+        else: # Individual link selected
+            _copy_link_to_clipboard(choice)
+
+
+def _show_link_actions_menu(links: List[str]):
+    """Main menu for actions on resolved links (Play, Download, Copy)."""
+    while True:
+        choice = questionary.select(
+            "Choose an action for the resolved links:",
+            choices=[
+                {"name": "Play Link(s)", "value": "play_menu"},
+                {"name": "Download Link(s)", "value": "download_menu"},
+                {"name": "Copy Link(s)", "value": "copy_menu"},
+                {"name": "Back to Main Menu", "value": "back"}
+            ]
+        ).ask()
+
+        if choice == "play_menu":
+            _show_play_menu(links)
+        elif choice == "download_menu":
+            _show_download_menu(links)
+        elif choice == "copy_menu":
+            _show_copy_menu(links)
+        elif choice == "back" or choice is None:
+            return # Exit to main menu
+        
+def _handle_resolved_links(final_direct_links: List[str]):
+    """Handles the resolved direct links based on config or user interaction."""
+    if not final_direct_links:
+        print("No final direct links found to process.")
+        return
+
     default_action = config.get_default_action()
+
     if default_action == "play":
-        play_link(link)
+        if len(final_direct_links) == 1:
+            play_link(final_direct_links[0], blocking=True) # Single play blocks
+        else:
+            play_all_links(final_direct_links) # Play all blocks sequentially
     elif default_action == "download":
-        download_link(link)
+        if len(final_direct_links) == 1:
+            download_link(final_direct_links[0]) # Single download blocks
+        else:
+            download_all_links(final_direct_links) # Download all blocks
     else: # "ask" or invalid default_action
-        _ask_link_action(link)
+        _show_link_actions_menu(final_direct_links)
 
-def _ask_link_action(link: str):
-    """Presents a choice menu for a single link."""
-    choice = questionary.select(
-        f"Action for: {link}",
-        choices=[
-            {"name": "Play", "value": "play"},
-            {"name": "Download", "value": "download"},
-            {"name": "Copy Link to Clipboard", "value": "copy"},
-            {"name": "Back to Main Menu", "value": "back"}
-        ]
-    ).ask()
 
-    if choice == "play":
-        play_link(link)
-    elif choice == "download":
-        download_link(link)
-    elif choice == "copy":
-        try:
-            # Basic cross-platform clipboard copy
-            if sys.platform == "win32":
-                subprocess.run(["clip"], input=link.encode('utf-8'), check=True)
-            elif sys.platform == "darwin":
-                subprocess.run(["pbcopy"], input=link.encode('utf-8'), check=True)
-            else: # Linux/WSL, usually requires xclip or xsel
-                try:
-                    subprocess.run(["xclip", "-selection", "clipboard"], input=link.encode('utf-8'), check=True)
-                except FileNotFoundError:
-                    subprocess.run(["xsel", "--clipboard", "--input"], input=link.encode('utf-8'), check=True)
-            print("Link copied to clipboard.")
-        except FileNotFoundError:
-            print("Clipboard tool not found (e.g., 'xclip' or 'xsel' on Linux). Link not copied.", file=sys.stderr)
-        except Exception as e:
-            print(f"Error copying link to clipboard: {e}", file=sys.stderr)
-    elif choice == "back" or choice is None:
-        pass # Return to calling menu
-
+# --- Existing functions, modified for progress bar ---
 
 def handle_search():
     """Handles the search logic for URLs or magnet links."""
@@ -257,64 +390,27 @@ def handle_magnet_link(magnet_link: str):
         if intermediate_links:
             print("\nFetching Direct Download Links...")
             final_direct_links = []
-            for link in intermediate_links:
+            total_links = len(intermediate_links)
+            for i, link in enumerate(intermediate_links):
+                # Progress indicator
+                sys.stdout.write(f"\r  Processing link {i+1}/{total_links}...")
+                sys.stdout.flush()
                 try:
                     unrestrict_response = rd_client.unrestrict_link(link)
                     direct_link = unrestrict_response.get("download")
                     if direct_link:
                         final_direct_links.append(direct_link)
                     else:
-                        print(f"Warning: Failed to unrestrict link {link}. Response: {unrestrict_response}", file=sys.stderr)
+                        print(f"\nWarning: Failed to unrestrict link {link}. Response: {unrestrict_response}", file=sys.stderr)
                 except rd_client.DebridAPIError as e:
-                    print(f"Warning: Error unrestricting link {link}: {e}", file=sys.stderr)
+                    print(f"\nWarning: Error unrestricting link {link}: {e}", file=sys.stderr)
                 except Exception as e:
-                    print(f"Warning: Unexpected error unrestricting link {link}: {e}", file=sys.stderr)
+                    print(f"\nWarning: Unexpected error unrestricting link {link}: {e}", file=sys.stderr)
+            sys.stdout.write("\r" + " " * 40 + "\r") # Clear progress line
+            sys.stdout.flush()
+            print("Direct link fetching complete.")
             
-            if final_direct_links:
-                print("\nDirect Download Links:")
-                if len(final_direct_links) == 1:
-                    print(f"- {final_direct_links[0]}")
-                    _process_single_link_action(final_direct_links[0])
-                else:
-                    link_choices = [
-                        {"name": f"Play: {_get_filename_from_url(link)}", "value": f"play|{link}"} for link in final_direct_links
-                    ] + [
-                        {"name": f"Download: {_get_filename_from_url(link)}", "value": f"download|{link}"} for link in final_direct_links
-                    ] + [
-                        {"name": "Copy ALL Links to Clipboard", "value": "copy_all"},
-                        {"name": "Back to Main Menu", "value": "back"}
-                    ]
-                    action = questionary.select(
-                        "Multiple direct links found. Choose an action:",
-                        choices=link_choices
-                    ).ask()
-
-                    if action == "copy_all":
-                        all_links_str = "\n".join(final_direct_links)
-                        try:
-                            if sys.platform == "win32":
-                                subprocess.run(["clip"], input=all_links_str.encode('utf-8'), check=True)
-                            elif sys.platform == "darwin":
-                                subprocess.run(["pbcopy"], input=all_links_str.encode('utf-8'), check=True)
-                            else:
-                                try:
-                                    subprocess.run(["xclip", "-selection", "clipboard"], input=all_links_str.encode('utf-8'), check=True)
-                                except FileNotFoundError:
-                                    subprocess.run(["xsel", "--clipboard", "--input"], input=all_links_str.encode('utf-8'), check=True)
-                            print("All links copied to clipboard.")
-                        except FileNotFoundError:
-                            print("Clipboard tool not found. Links not copied.", file=sys.stderr)
-                        except Exception as e:
-                            print(f"Error copying links to clipboard: {e}", file=sys.stderr)
-                    elif action and "|" in action:
-                        command_type, link = action.split("|", 1)
-                        if command_type == "play":
-                            play_link(link)
-                        elif command_type == "download":
-                            download_link(link)
-                    # else: do nothing for 'back' or cancelled
-            else:
-                print("Torrent processed, but no final direct links could be generated.")
+            _handle_resolved_links(final_direct_links)
         else:
             print("Torrent processed, but no intermediate links found.")
 
@@ -332,7 +428,7 @@ def handle_url_link(url: str):
     direct_link = unrestrict_response.get("download")
     if direct_link:
         print(f"\nDirect Link: {direct_link}")
-        _process_single_link_action(direct_link)
+        _handle_resolved_links([direct_link]) # Wrap in list for consistency
     else:
         print("Failed to unrestrict link. Response:", unrestrict_response)
 
