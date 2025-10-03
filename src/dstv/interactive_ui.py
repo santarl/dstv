@@ -9,6 +9,7 @@ from typing import List, Dict, Any, Optional
 
 from . import config
 from . import rd_client
+from . import config_ui
 from .config import ConfigError
 
 # Regex patterns for identifying input types
@@ -24,6 +25,7 @@ def _get_filename_from_url(url: str) -> str:
     # Clean up any potential URL encoding artifacts or unwanted characters
     return filename.replace('%20', ' ').replace('+', ' ')
 
+
 def _execute_command(command: List[str], description: str, blocking: bool = False):
     """Helper to execute an external command."""
     print(f"\nAttempting to {description} with command: {' '.join(command)}")
@@ -31,9 +33,7 @@ def _execute_command(command: List[str], description: str, blocking: bool = Fals
         if blocking:
             subprocess.run(command, check=True) # Blocks until command finishes
             print(f"{description.capitalize()} complete.")
-        else: # Non-blocking (e.g., if we had a non-blocking play option)
-            # Currently all play/download are blocking as per user request,
-            # but this branch is kept for logical distinction if non-blocking is re-introduced.
+        else: # Non-blocking (e.g., if we had a non-blocking play option, not used currently for Play, Download, Copy)
             subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                              stdin=subprocess.DEVNULL, close_fds=True, start_new_session=True)
             print(f"{description.capitalize()} initiated. It might be running in the background.")
@@ -57,11 +57,30 @@ def play_link(link: str, blocking: bool = True):
     command = [player_path] + player_args + [link]
     _execute_command(command, "play link", blocking=blocking)
 
-def play_all_links(links: List[str]):
-    """Plays all given direct links sequentially, blocking between each."""
-    for i, link in enumerate(links):
-        print(f"\n--- Playing link {i+1}/{len(links)} ---")
-        play_link(link, blocking=True)
+def play_all_links_as_playlist(links: List[str]):
+    """Plays all given direct links as an MPV playlist."""
+    if not links:
+        print("No links to play as playlist.")
+        return
+
+    player_settings = config.get_player_settings()
+    player_path = player_settings["path"]
+    player_args = player_settings["args"].split() if player_settings["args"] else []
+
+    command = [player_path] + player_args + links
+
+    print(f"\n--- Playing {len(links)} links as playlist with command: {' '.join(command[:5])}... (and {len(links)-5} more links)")
+    try:
+        subprocess.run(command, check=True)
+        print(f"Playlist playback complete.")
+    except FileNotFoundError:
+        print(f"Error: {command[0]} not found. Please check your config.toml 'path' setting and ensure it's in your PATH.", file=sys.stderr)
+    except subprocess.CalledProcessError as e:
+        print(f"Error during playlist playback: Command failed with exit code {e.returncode}.", file=sys.stderr)
+        if e.stdout: print(f"Stdout:\n{e.stdout.decode()}", file=sys.stderr)
+        if e.stderr: print(f"Stderr:\n{e.stderr.decode()}", file=sys.stderr)
+    except Exception as e:
+        print(f"An unexpected error occurred during playlist playback: {e}", file=sys.stderr)
 
 
 def download_link(link: str):
@@ -122,7 +141,7 @@ def _copy_link_to_clipboard(link: str):
             subprocess.run(["clip"], input=link.encode('utf-8'), check=True)
         elif sys.platform == "darwin":
             subprocess.run(["pbcopy"], input=link.encode('utf-8'), check=True)
-        else: # Linux/WSL, usually requires xclip or xsel
+        else:
             try:
                 subprocess.run(["xclip", "-selection", "clipboard"], input=link.encode('utf-8'), check=True)
             except FileNotFoundError:
@@ -156,12 +175,12 @@ def _copy_multiple_links_to_clipboard(links: List[str]):
 
 def _show_play_menu(links: List[str]):
     """Menu for playing individual or all links, persists until 'Back'."""
-    while True: # Loop for persistent menu
+    while True:
         choices = [
             {"name": f"Play: {_get_filename_from_url(link)}", "value": link} for link in links
         ]
         if len(links) > 1:
-            choices.append({"name": "Play ALL", "value": "play_all"})
+            choices.append({"name": "Play ALL as Playlist", "value": "play_all_playlist"})
         choices.append({"name": "Back", "value": "back"})
 
         choice = questionary.select(
@@ -169,43 +188,80 @@ def _show_play_menu(links: List[str]):
             choices=choices
         ).ask()
 
-        if choice == "play_all":
-            play_all_links(links)
-            # After playing all, decide whether to exit this menu or show it again
-            # Per request, loop forever until Back/Exit is used.
+        if choice == "play_all_playlist":
+            play_all_links_as_playlist(links)
         elif choice == "back" or choice is None:
-            return # Exit this submenu
-        else: # Individual link selected
+            return
+        else:
             play_link(choice, blocking=True)
-        # Loop continues to show the menu again
 
-def _show_download_menu(links: List[str]):
-    """Menu for downloading individual or all links, persists until 'Back'."""
-    while True: # Loop for persistent menu
-        choices = [
-            {"name": f"Download: {_get_filename_from_url(link)}", "value": link} for link in links
-        ]
-        if len(links) > 1:
-            choices.append({"name": "Download ALL", "value": "download_all"})
-        choices.append({"name": "Back", "value": "back"})
 
+def _handle_multiple_selected_downloads(selected_links: List[str]):
+    """
+    Presents options for how to download multiple selected links.
+    """
+    while True:
         choice = questionary.select(
-            "Select a link to download:",
-            choices=choices
+            "How do you want to download the selected files?",
+            choices=[
+                {"name": "Download sequentially (one by one)", "value": "sequential"},
+                {"name": "Download once with multiple links as arguments", "value": "single_command"},
+                {"name": "Back to Download Menu", "value": "back"}
+            ]
         ).ask()
 
-        if choice == "download_all":
-            download_all_links(links)
-            # After downloading all, decide whether to exit this menu or show it again
+        if choice == "sequential":
+            for i, link in enumerate(selected_links):
+                print(f"\n--- Downloading file {i+1}/{len(selected_links)} ---")
+                download_link(link)
+            return # Exit this sub-submenu after sequential downloads
+        elif choice == "single_command":
+            download_all_links(selected_links)
+            return # Exit this sub-submenu after single command download
         elif choice == "back" or choice is None:
-            return # Exit this submenu
-        else: # Individual link selected
-            download_link(choice)
-        # Loop continues to show the menu again
+            return # Exit to the main download menu
+
+
+def _show_download_menu(links: List[str]):
+    """Menu for downloading individual, multiple selected, or all links, persists until 'Back'."""
+    while True:
+        # Prepare choices for checkbox. Value is the link itself.
+        download_choices = [
+            {"name": f"{_get_filename_from_url(link)}", "value": link} for link in links
+        ]
+
+        # Use checkbox to allow multiple selections, but also include 'Download ALL' and 'Back'
+        # as separate non-checkbox options or handle them after the checkbox selection.
+        # For questionary, the checkbox returns a list of values, for other options,
+        # we need a separate select or a more complex checkbox structure.
+
+        # Simplified approach: Use checkbox for selection, then handle the result.
+        print("\n--- Download Menu ---")
+        selected_links_from_checkbox = questionary.checkbox(
+            "Select files to download (press Space to select, Enter to confirm, Esc to cancel):",
+            choices=download_choices,
+            # No "Download ALL" here, as user can select all with space.
+            # No "Back" here, as Esc will cancel the selection.
+        ).ask()
+
+        if selected_links_from_checkbox is None: # User pressed Esc or cancelled
+            print("Download selection cancelled.")
+            return # Go back to previous menu (_show_link_actions_menu)
+
+        if not selected_links_from_checkbox: # No files selected, but confirmed
+            print("No files selected for download. Returning to download menu.")
+            continue # Show download menu again
+
+        if len(selected_links_from_checkbox) == 1:
+            download_link(selected_links_from_checkbox[0])
+        else: # Multiple files selected
+            _handle_multiple_selected_downloads(selected_links_from_checkbox)
+        # After an action, the loop continues to show the download menu again
+
 
 def _show_copy_menu(links: List[str]):
     """Menu for copying individual or all links, persists until 'Back'."""
-    while True: # Loop for persistent menu
+    while True:
         choices = [
             {"name": f"Copy: {_get_filename_from_url(link)}", "value": link} for link in links
         ]
@@ -220,23 +276,21 @@ def _show_copy_menu(links: List[str]):
 
         if choice == "copy_all":
             _copy_multiple_links_to_clipboard(links)
-            # After copying all, decide whether to exit this menu or show it again
         elif choice == "back" or choice is None:
-            return # Exit this submenu
-        else: # Individual link selected
+            return
+        else:
             _copy_link_to_clipboard(choice)
-        # Loop continues to show the menu again
 
 
 def _show_link_actions_menu(links: List[str]):
     """Main menu for actions on resolved links (Play, Download, Copy), persists until 'Back'."""
-    while True: # Loop for persistent menu
+    while True:
         choice = questionary.select(
             "Choose an action for the resolved links:",
             choices=[
-                {"name": "Play Link(s)", "value": "play_menu"},
-                {"name": "Download Link(s)", "value": "download_menu"},
-                {"name": "Copy Link(s)", "value": "copy_menu"},
+                {"name": "Play", "value": "play_menu"},
+                {"name": "Download", "value": "download_menu"},
+                {"name": "Copy", "value": "copy_menu"},
                 {"name": "Back to Main Menu", "value": "back"}
             ]
         ).ask()
@@ -248,9 +302,8 @@ def _show_link_actions_menu(links: List[str]):
         elif choice == "copy_menu":
             _show_copy_menu(links)
         elif choice == "back" or choice is None:
-            return # Exit to main menu
-        # Loop continues to show the actions menu again
-
+            return
+        
 def _handle_resolved_links(final_direct_links: List[str]):
     """Handles the resolved direct links based on config or user interaction."""
     if not final_direct_links:
@@ -263,17 +316,19 @@ def _handle_resolved_links(final_direct_links: List[str]):
         if len(final_direct_links) == 1:
             play_link(final_direct_links[0], blocking=True)
         else:
-            play_all_links(final_direct_links)
+            play_all_links_as_playlist(final_direct_links)
     elif default_action == "download":
         if len(final_direct_links) == 1:
             download_link(final_direct_links[0])
         else:
+            # If default action is download and multiple links, auto-choose single command
+            print("Default action 'download' for multiple links: Downloading all in a single command.")
             download_all_links(final_direct_links)
     else: # "ask" or invalid default_action
         _show_link_actions_menu(final_direct_links)
 
 
-# --- Existing functions, no functional change to them in this commit ---
+# --- Existing functions ---
 
 def handle_search():
     """Handles the search logic for URLs or magnet links."""
@@ -429,12 +484,6 @@ def handle_url_link(url: str):
     else:
         print("Failed to unrestrict link. Response:", unrestrict_response)
 
-def handle_config_menu():
-    """Stub for config menu."""
-    print("\n--- Configuration (Coming Soon) ---")
-    print("This section will allow you to view and modify settings.")
-    time.sleep(2)
-
 def interactive_main_menu():
     """Displays the main interactive menu."""
     while True:
@@ -451,7 +500,7 @@ def interactive_main_menu():
         if choice == "search":
             handle_search()
         elif choice == "config":
-            handle_config_menu()
+            config_ui.handle_config_menu()
         elif choice == "exit" or choice is None:
             print("Exiting DSTV. Goodbye!")
             break

@@ -2,7 +2,7 @@
 import os
 import toml
 from pathlib import Path
-from typing import Dict, Any, Tuple
+from typing import Dict, Any, Tuple, List
 
 CONFIG_FILE_NAME = "dstv.toml"
 CONFIG_DIR_NAME = "dstv"
@@ -40,16 +40,15 @@ def _ensure_config_file_exists() -> Tuple[Path, Path]:
             },
             "player": {
                 "default": "mpv",
-                "mpv_path": "mpv",
-                "mpv_args": "--fs --force-window=immediate --no-border",
-                "after_play_action": "ask" # New: Options: "play_next", "ask"
+                "mpv_path": "mpv", # Or full path, e.g., "C:\\Program Files\\mpv\\mpv.exe"
+                "mpv_args": "--fs --force-window=immediate --no-border" # Example arguments
             },
             "downloader": {
-                "default": "aria2c",
+                "default": "aria2c", # Options: "aria2c", "curl"
                 "aria2c_path": "aria2c",
-                "aria2c_args": "-x 16 -s 16 -k 1M",
+                "aria2c_args": "-x 16 -s 16 -k 1M", # Example arguments for aria2c
                 "curl_path": "curl",
-                "curl_args": "-L"
+                "curl_args": "-L" # Example arguments for curl. Needs output filename.
             }
         }
         with open(config_path, "w") as f:
@@ -73,11 +72,13 @@ def load_config() -> Dict[str, Any]:
         raise ConfigError(f"Error loading configuration from {config_path}: {e}\n"
                           "Please ensure the TOML file is correctly formatted.") from e
 
+    # Ensure top-level sections exist with default empty dicts if not present
     if "rd" not in config_data: config_data["rd"] = {}
     if "general" not in config_data: config_data["general"] = {}
     if "player" not in config_data: config_data["player"] = {}
     if "downloader" not in config_data: config_data["downloader"] = {}
 
+    # Add default values for new settings if they are missing
     if "api_key" not in config_data["rd"]:
         config_data["rd"]["api_key"] = "YOUR_RD_API_KEY_HERE"
     
@@ -90,8 +91,6 @@ def load_config() -> Dict[str, Any]:
         config_data["player"]["mpv_path"] = "mpv"
     if "mpv_args" not in config_data["player"]:
         config_data["player"]["mpv_args"] = "--fs --force-window=immediate --no-border"
-    if "after_play_action" not in config_data["player"]: # New default
-        config_data["player"]["after_play_action"] = "ask"
 
     if "default" not in config_data["downloader"]:
         config_data["downloader"]["default"] = "aria2c"
@@ -102,24 +101,37 @@ def load_config() -> Dict[str, Any]:
     if "curl_path" not in config_data["downloader"]:
         config_data["downloader"]["curl_path"] = "curl"
     if "curl_args" not in config_data["downloader"]:
-        config_data["downloader"]["curl_args"] = "-L" # Example was changed in previous commit
+        config_data["downloader"]["curl_args"] = "-L"
 
     return config_data
+
+def save_config_value(section: str, key: str, value: str) -> None:
+    """
+    Saves a specific configuration value to the dstv.toml file.
+    Creates sections if they don't exist.
+    """
+    config_path, _ = _ensure_config_file_exists()
+    config_data = load_config() # Load current config to merge
+
+    if section not in config_data:
+        config_data[section] = {}
+    config_data[section][key] = value
+
+    try:
+        with open(config_path, "w") as f:
+            toml.dump(config_data, f)
+        print(f"Configuration saved to {config_path}")
+    except Exception as e:
+        raise ConfigError(f"Error saving configuration to {config_path}: {e}") from e
+
 
 def save_rd_api_key(api_key: str) -> None:
     """
     Saves the provided API key to the dstv.toml configuration file.
     """
-    config_path, _ = _ensure_config_file_exists()
-    config_data = load_config()
-    config_data["rd"]["api_key"] = api_key
+    # Delegating to save_config_value
+    save_config_value("rd", "api_key", api_key)
 
-    try:
-        with open(config_path, "w") as f:
-            toml.dump(config_data, f)
-        print(f"API key saved to {config_path}")
-    except Exception as e:
-        raise ConfigError(f"Error saving API key to {config_path}: {e}") from e
 
 def get_rd_api_key() -> str:
     """
@@ -153,8 +165,7 @@ def get_player_settings() -> Dict[str, str]:
     return {
         "default": default_player,
         "path": player_config.get(path_key, default_player),
-        "args": player_config.get(args_key, ""),
-        "after_play_action": player_config.get("after_play_action", "ask") # New setting
+        "args": player_config.get(args_key, "")
     }
 
 def get_downloader_settings() -> Dict[str, str]:
@@ -172,6 +183,40 @@ def get_downloader_settings() -> Dict[str, str]:
         "args": downloader_config.get(args_key, "")
     }
 
+# New function to get a list of all configurable items for the menu
+def get_configurable_items() -> List[Dict[str, Any]]:
+    """
+    Returns a structured list of configurable items with their current values
+    and types for interactive editing.
+    """
+    current_config = load_config()
+    
+    # Define the structure of configurable items
+    # 'path' indicates the TOML path (section, key)
+    # 'description' for user-facing text
+    # 'type' can be 'text' or 'select' for questionary, 'password' for API key
+    # 'options' for 'select' type
+    return [
+        # General
+        {"section": "general", "key": "default_action", "description": "Default Action (single/multiple links)", "type": "select", "options": ["ask", "play", "download"], "current": current_config.get("general", {}).get("default_action")},
+        
+        # Player (MPV)
+        {"section": "player", "key": "mpv_path", "description": "MPV Player Path", "type": "text", "current": current_config.get("player", {}).get("mpv_path")},
+        {"section": "player", "key": "mpv_args", "description": "MPV Player Arguments", "type": "text", "current": current_config.get("player", {}).get("mpv_args")},
+        
+        # Downloader (aria2c)
+        {"section": "downloader", "key": "aria2c_path", "description": "aria2c Downloader Path", "type": "text", "current": current_config.get("downloader", {}).get("aria2c_path")},
+        {"section": "downloader", "key": "aria2c_args", "description": "aria2c Downloader Arguments", "type": "text", "current": current_config.get("downloader", {}).get("aria2c_args")},
+        
+        # Downloader (curl)
+        {"section": "downloader", "key": "curl_path", "description": "curl Downloader Path", "type": "text", "current": current_config.get("downloader", {}).get("curl_path")},
+        {"section": "downloader", "key": "curl_args", "description": "curl Downloader Arguments", "type": "text", "current": current_config.get("downloader", {}).get("curl_args")},
+
+        # Real-Debrid API Key (Special handling for password)
+        {"section": "rd", "key": "api_key", "description": "Real-Debrid API Key", "type": "password", "current": "(set)" if current_config.get("rd", {}).get("api_key") and current_config.get("rd", {}).get("api_key") != "YOUR_RD_API_KEY_HERE" else "(not set)"},
+    ]
+
+
 if __name__ == "__main__":
     print(f"Expected config path: {get_config_path()}")
     try:
@@ -182,9 +227,22 @@ if __name__ == "__main__":
 
         print(f"\nDefault Action: {get_default_action()}")
         player_settings = get_player_settings()
-        print(f"Player: {player_settings['default']}, Path: {player_settings['path']}, Args: '{player_settings['args']}', After Play: '{player_settings['after_play_action']}'")
+        print(f"Player: {player_settings['default']}, Path: {player_settings['path']}, Args: '{player_settings['args']}'")
         downloader_settings = get_downloader_settings()
         print(f"Downloader: {downloader_settings['default']}, Path: {downloader_settings['path']}, Args: '{downloader_settings['args']}'")
+
+        # Test save_config_value
+        print("\nTesting save_config_value...")
+        old_action = get_default_action()
+        print(f"Old default_action: {old_action}")
+        save_config_value("general", "default_action", "download")
+        print(f"New default_action: {get_default_action()}")
+        save_config_value("general", "default_action", old_action) # Restore old
+        print(f"Restored default_action: {get_default_action()}")
+
+        print("\nConfigurable Items:")
+        for item in get_configurable_items():
+            print(f"  {item['description']}: {item['current']} (Type: {item['type']})")
 
     except ConfigError as e:
         print(f"Config Error: {e}")
