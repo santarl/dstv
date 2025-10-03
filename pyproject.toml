@@ -1,0 +1,23 @@
+[project]
+name = "dstv"
+version = "0.1.0"
+description = "Debrid Stuff Terminal Viewer"
+readme = "README.md"
+requires-python = ">=3.8"
+license = { text = "Beerware" }
+authors = [
+    { name = "santarl", email = "rfsjay@gmail.com" },
+]
+keywords = ["cli", "debrid", "terminal"]
+
+# Define the 'dstv' command-line entry point
+[project.scripts]
+dstv = "dstv.__main__:main"
+
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+# Tell setuptools where to find your package source
+[tool.setuptools.packages.find]
+where = ["src"]
