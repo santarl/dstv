@@ -1,0 +1,302 @@
+# src/dstv/rd_client.py
+import requests
+import json
+import subprocess
+import os
+import sys # Added for stderr
+from typing import Any, Dict, List, Optional, Union
+from datetime import date
+from .config import get_rd_api_key, ConfigError
+
+BASE_URL = "https://api.real-debrid.com/rest/1.0"
+
+class DebridAPIError(Exception):
+    """Custom exception for Debrid API errors."""
+    pass
+
+_VERBOSE_MODE: bool = False
+_JQ_AVAILABLE: Optional[bool] = None
+
+def _check_jq_available() -> bool:
+    """Checks if 'jq' command is available in the system PATH."""
+    global _JQ_AVAILABLE
+    if _JQ_AVAILABLE is None:
+        _JQ_AVAILABLE = False
+        for path in os.environ["PATH"].split(os.pathsep):
+            if os.path.exists(os.path.join(path, "jq")) or \
+               os.path.exists(os.path.join(path, "jq.exe")):
+                _JQ_AVAILABLE = True
+                break
+    return _JQ_AVAILABLE
+
+def set_verbose_mode(enable: bool):
+    """Sets the global verbose mode flag."""
+    global _VERBOSE_MODE
+    _VERBOSE_MODE = enable
+    if _VERBOSE_MODE:
+        print(f"Verbose mode enabled. JQ available: {_check_jq_available()}", file=sys.stderr)
+
+
+def _get_headers(api_key: str) -> Dict[str, str]:
+    """Constructs the authorization headers."""
+    return {"Authorization": f"Bearer {api_key}"}
+
+def _make_request(
+    method: str,
+    endpoint: str,
+    api_key: Optional[str] = None,
+    params: Optional[Dict[str, Any]] = None,
+    data: Optional[Dict[str, Any]] = None,
+    json_payload: Optional[Dict[str, Any]] = None, # Renamed `json` param to `json_payload` to avoid conflict with import
+    auth_required: bool = True
+) -> Any:
+    """Helper to make authenticated requests to the Debrid service API."""
+    url = f"{BASE_URL}{endpoint}"
+    headers = {}
+    if auth_required:
+        if not api_key:
+            raise ConfigError(
+                "RD API key is not configured or is a placeholder. "
+                "This endpoint requires authentication. "
+                "Please set it in ~/.config/dstv/dstv.toml"
+            )
+        headers = _get_headers(api_key)
+
+    if _VERBOSE_MODE:
+        print(f"\n--- API Request ---", file=sys.stderr)
+        print(f"Method: {method}", file=sys.stderr)
+        print(f"URL: {url}", file=sys.stderr)
+        if headers: print(f"Headers: {{'Authorization': 'Bearer ...'}}", file=sys.stderr)
+        if params: print(f"Params: {params}", file=sys.stderr)
+        if data: print(f"Data: {data}", file=sys.stderr)
+        if json_payload: print(f"JSON Payload: {json_payload}", file=sys.stderr)
+        print(f"-------------------", file=sys.stderr)
+
+    try:
+        response = requests.request(method, url, headers=headers, params=params, data=data, json=json_payload) # Use json_payload here
+        
+        if _VERBOSE_MODE:
+            print(f"\n--- API Response (Status: {response.status_code}) ---", file=sys.stderr)
+            try:
+                response_json = response.json()
+                if _check_jq_available():
+                    try:
+                        jq_process = subprocess.run(
+                            ["jq", "."],
+                            input=json.dumps(response_json).encode('utf-8'),
+                            capture_output=True,
+                            check=True
+                        )
+                        print(jq_process.stdout.decode('utf-8'), file=sys.stderr)
+                    except (subprocess.CalledProcessError, FileNotFoundError) as jq_err:
+                        print(f"Error calling jq, printing raw JSON: {jq_err}", file=sys.stderr)
+                        print(json.dumps(response_json, indent=2), file=sys.stderr)
+                else:
+                    print(json.dumps(response_json, indent=2), file=sys.stderr)
+            except requests.exceptions.JSONDecodeError:
+                print(f"Response not JSON. Raw text: {response.text}", file=sys.stderr)
+            print(f"-------------------", file=sys.stderr)
+
+        response.raise_for_status()
+
+        if response.status_code == 204:
+            return None
+        return response.json()
+    except requests.exceptions.HTTPError as http_err:
+        try:
+            error_data = response.json()
+            error_message = error_data.get("error", "Unknown API error")
+            error_code = error_data.get("error_code")
+            msg = f"HTTP error {response.status_code}: {error_message}"
+            if error_code:
+                msg += f" (Code: {error_code})"
+            raise DebridAPIError(msg) from http_err
+        except requests.exceptions.JSONDecodeError:
+            raise DebridAPIError(f"HTTP error {response.status_code}: {response.text}") from http_err
+    except requests.exceptions.ConnectionError as conn_err:
+        raise DebridAPIError(f"Connection error: {conn_err}") from conn_err
+    except requests.exceptions.Timeout as timeout_err:
+        raise DebridAPIError(f"Timeout error: {timeout_err}") from timeout_err
+    except requests.exceptions.RequestException as req_err:
+        raise DebridAPIError(f"An unexpected request error occurred: {req_err}") from req_err
+
+# All existing API methods (get_user_info, check_link, etc.) remain below here
+def disable_access_token() -> None:
+    api_key = get_rd_api_key()
+    return _make_request("GET", "/disable_access_token", api_key=api_key)
+
+def get_server_time() -> str:
+    return _make_request("GET", "/time", auth_required=False)
+
+def get_server_time_iso() -> str:
+    return _make_request("GET", "/time/iso", auth_required=False)
+
+def get_user_info() -> Dict[str, Any]:
+    api_key = get_rd_api_key()
+    return _make_request("GET", "/user", api_key=api_key)
+
+def check_link(link: str, password: Optional[str] = None) -> Dict[str, Any]:
+    data = {"link": link}
+    if password:
+        data["password"] = password
+    return _make_request("POST", "/unrestrict/check", data=data, auth_required=False)
+
+def unrestrict_link(link: str, password: Optional[str] = None, remote: Optional[int] = None) -> Dict[str, Any]:
+    api_key = get_rd_api_key()
+    data = {"link": link}
+    if password:
+        data["password"] = password
+    if remote is not None:
+        data["remote"] = remote
+    return _make_request("POST", "/unrestrict/link", api_key=api_key, data=data)
+
+def unrestrict_folder(link: str) -> List[Dict[str, Any]]:
+    api_key = get_rd_api_key()
+    data = {"link": link}
+    return _make_request("POST", "/unrestrict/folder", api_key=api_key, data=data)
+
+def decrypt_container_file(file_content: bytes) -> List[Dict[str, Any]]:
+    api_key = get_rd_api_key()
+    return _make_request("PUT", "/unrestrict/containerFile", api_key=api_key, data=file_content,
+                         headers={"Content-Type": "application/octet-stream"})
+
+def decrypt_container_link(link: str) -> List[Dict[str, Any]]:
+    api_key = get_rd_api_key()
+    data = {"link": link}
+    return _make_request("POST", "/unrestrict/containerLink", api_key=api_key, data=data)
+
+
+def get_traffic_info() -> Dict[str, Any]:
+    api_key = get_rd_api_key()
+    return _make_request("GET", "/traffic", api_key=api_key)
+
+def get_traffic_details(start_date: Optional[date] = None, end_date: Optional[date] = None) -> Dict[str, Any]:
+    api_key = get_rd_api_key()
+    params = {}
+    if start_date:
+        params["start"] = start_date.strftime("%Y-%m-%d")
+    if end_date:
+        params["end"] = end_date.strftime("%Y-%m-%d")
+    return _make_request("GET", "/traffic/details", api_key=api_key, params=params)
+
+
+def get_transcoding_links(file_id: str) -> Dict[str, Any]:
+    api_key = get_rd_api_key()
+    return _make_request("GET", f"/streaming/transcode/{file_id}", api_key=api_key)
+
+def get_media_info(file_id: str) -> Dict[str, Any]:
+    api_key = get_rd_api_key()
+    return _make_request("GET", f"/streaming/mediaInfos/{file_id}", api_key=api_key)
+
+
+def get_downloads_list(offset: Optional[int] = None, page: Optional[int] = None, limit: Optional[int] = None) -> List[Dict[str, Any]]:
+    api_key = get_rd_api_key()
+    params = {}
+    if offset is not None:
+        params["offset"] = offset
+    if page is not None:
+        params["page"] = page
+    if limit is not None:
+        params["limit"] = limit
+    return _make_request("GET", "/downloads", api_key=api_key, params=params)
+
+def delete_download(download_id: str) -> None:
+    api_key = get_rd_api_key()
+    return _make_request("DELETE", f"/downloads/delete/{download_id}", api_key=api_key)
+
+
+def get_torrents_list(offset: Optional[int] = None, page: Optional[int] = None, limit: Optional[int] = None, filter_status: Optional[str] = None) -> List[Dict[str, Any]]:
+    api_key = get_rd_api_key()
+    params = {}
+    if offset is not None:
+        params["offset"] = offset
+    if page is not None:
+        params["page"] = page
+    if limit is not None:
+        params["limit"] = limit
+    if filter_status:
+        params["filter"] = filter_status
+    return _make_request("GET", "/torrents", api_key=api_key, params=params)
+
+def get_torrent_info(torrent_id: str) -> Dict[str, Any]:
+    api_key = get_rd_api_key()
+    return _make_request("GET", f"/torrents/info/{torrent_id}", api_key=api_key)
+
+def get_active_torrents_count() -> Dict[str, int]:
+    api_key = get_rd_api_key()
+    return _make_request("GET", "/torrents/activeCount", api_key=api_key)
+
+def get_available_hosts() -> List[Dict[str, Any]]:
+    api_key = get_rd_api_key()
+    return _make_request("GET", "/torrents/availableHosts", api_key=api_key)
+
+def add_torrent_file(torrent_file_content: bytes, host: Optional[str] = None) -> Dict[str, str]:
+    api_key = get_rd_api_key()
+    params = {}
+    if host:
+        params["host"] = host
+    return _make_request("PUT", "/torrents/addTorrent", api_key=api_key, params=params, data=torrent_file_content,
+                         headers={"Content-Type": "application/x-bittorrent"})
+
+def add_magnet_link(magnet_link: str, host: Optional[str] = None) -> Dict[str, str]:
+    api_key = get_rd_api_key()
+    data = {"magnet": magnet_link}
+    if host:
+        data["host"] = host
+    return _make_request("POST", "/torrents/addMagnet", api_key=api_key, data=data)
+
+def select_torrent_files(torrent_id: str, files: Union[str, List[int]]) -> None:
+    api_key = get_rd_api_key()
+    if isinstance(files, list):
+        files_param = ",".join(map(str, files))
+    else:
+        files_param = files
+    data = {"files": files_param}
+    return _make_request("POST", f"/torrents/selectFiles/{torrent_id}", api_key=api_key, data=data)
+
+def delete_torrent(torrent_id: str) -> None:
+    api_key = get_rd_api_key()
+    return _make_request("DELETE", f"/torrents/delete/{torrent_id}", api_key=api_key)
+
+
+def get_supported_hosts() -> Dict[str, Any]:
+    return _make_request("GET", "/hosts", auth_required=False)
+
+def get_hosts_status() -> Dict[str, Any]:
+    return _make_request("GET", "/hosts/status", auth_required=False)
+
+def get_supported_regex() -> List[str]:
+    return _make_request("GET", "/hosts/regex", auth_required=False)
+
+def get_supported_folder_regex() -> List[str]:
+    return _make_request("GET", "/hosts/regexFolder", auth_required=False)
+
+def get_supported_domains() -> List[str]:
+    return _make_request("GET", "/hosts/domains", auth_required=False)
+
+
+def get_settings() -> Dict[str, Any]:
+    api_key = get_rd_api_key()
+    return _make_request("GET", "/settings", api_key=api_key)
+
+def update_setting(setting_name: str, setting_value: str) -> None:
+    api_key = get_rd_api_key()
+    data = {"setting_name": setting_name, "setting_value": setting_value}
+    return _make_request("POST", "/settings/update", api_key=api_key, data=data)
+
+def convert_fidelity_points() -> None:
+    api_key = get_rd_api_key()
+    return _make_request("POST", "/settings/convertPoints", api_key=api_key)
+
+def change_password_email() -> None:
+    api_key = get_rd_api_key()
+    return _make_request("POST", "/settings/changePassword", api_key=api_key)
+
+def upload_avatar_image(image_file_content: bytes) -> None:
+    api_key = get_rd_api_key()
+    return _make_request("PUT", "/settings/avatarFile", api_key=api_key, data=image_file_content,
+                         headers={"Content-Type": "image/*"})
+
+def reset_user_avatar() -> None:
+    api_key = get_rd_api_key()
+    return _make_request("DELETE", "/settings/avatarDelete", api_key=api_key)
