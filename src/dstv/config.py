@@ -40,15 +40,16 @@ def _ensure_config_file_exists() -> Tuple[Path, Path]:
             },
             "player": {
                 "default": "mpv",
-                "mpv_path": "mpv", # Or full path, e.g., "C:\\Program Files\\mpv\\mpv.exe"
-                "mpv_args": "--fs --force-window=immediate --no-border" # Example arguments
+                "mpv_path": "mpv",
+                "mpv_args": "--fs --force-window=immediate --no-border",
+                "after_play_action": "ask" # New: Options: "play_next", "ask"
             },
             "downloader": {
-                "default": "aria2c", # Options: "aria2c", "curl"
+                "default": "aria2c",
                 "aria2c_path": "aria2c",
-                "aria2c_args": "-x 16 -s 16 -k 1M", # Example arguments for aria2c
+                "aria2c_args": "-x 16 -s 16 -k 1M",
                 "curl_path": "curl",
-                "curl_args": "-L -o" # Example arguments for curl. Needs output filename.
+                "curl_args": "-L"
             }
         }
         with open(config_path, "w") as f:
@@ -72,13 +73,11 @@ def load_config() -> Dict[str, Any]:
         raise ConfigError(f"Error loading configuration from {config_path}: {e}\n"
                           "Please ensure the TOML file is correctly formatted.") from e
 
-    # Ensure top-level sections exist with default empty dicts if not present
     if "rd" not in config_data: config_data["rd"] = {}
     if "general" not in config_data: config_data["general"] = {}
     if "player" not in config_data: config_data["player"] = {}
     if "downloader" not in config_data: config_data["downloader"] = {}
 
-    # Add default values for new settings if they are missing
     if "api_key" not in config_data["rd"]:
         config_data["rd"]["api_key"] = "YOUR_RD_API_KEY_HERE"
     
@@ -91,6 +90,8 @@ def load_config() -> Dict[str, Any]:
         config_data["player"]["mpv_path"] = "mpv"
     if "mpv_args" not in config_data["player"]:
         config_data["player"]["mpv_args"] = "--fs --force-window=immediate --no-border"
+    if "after_play_action" not in config_data["player"]: # New default
+        config_data["player"]["after_play_action"] = "ask"
 
     if "default" not in config_data["downloader"]:
         config_data["downloader"]["default"] = "aria2c"
@@ -101,7 +102,7 @@ def load_config() -> Dict[str, Any]:
     if "curl_path" not in config_data["downloader"]:
         config_data["downloader"]["curl_path"] = "curl"
     if "curl_args" not in config_data["downloader"]:
-        config_data["downloader"]["curl_args"] = "-L -o"
+        config_data["downloader"]["curl_args"] = "-L" # Example was changed in previous commit
 
     return config_data
 
@@ -151,8 +152,9 @@ def get_player_settings() -> Dict[str, str]:
 
     return {
         "default": default_player,
-        "path": player_config.get(path_key, default_player), # Fallback to just "mpv" if path isn't explicit
-        "args": player_config.get(args_key, "") # Default to empty string if no args
+        "path": player_config.get(path_key, default_player),
+        "args": player_config.get(args_key, ""),
+        "after_play_action": player_config.get("after_play_action", "ask") # New setting
     }
 
 def get_downloader_settings() -> Dict[str, str]:
@@ -166,8 +168,8 @@ def get_downloader_settings() -> Dict[str, str]:
 
     return {
         "default": default_downloader,
-        "path": downloader_config.get(path_key, default_downloader), # Fallback to just "aria2c" or "curl"
-        "args": downloader_config.get(args_key, "") # Default to empty string if no args
+        "path": downloader_config.get(path_key, default_downloader),
+        "args": downloader_config.get(args_key, "")
     }
 
 if __name__ == "__main__":
@@ -180,7 +182,7 @@ if __name__ == "__main__":
 
         print(f"\nDefault Action: {get_default_action()}")
         player_settings = get_player_settings()
-        print(f"Player: {player_settings['default']}, Path: {player_settings['path']}, Args: '{player_settings['args']}'")
+        print(f"Player: {player_settings['default']}, Path: {player_settings['path']}, Args: '{player_settings['args']}', After Play: '{player_settings['after_play_action']}'")
         downloader_settings = get_downloader_settings()
         print(f"Downloader: {downloader_settings['default']}, Path: {downloader_settings['path']}, Args: '{downloader_settings['args']}'")
 
