@@ -18,6 +18,8 @@ def handle_config_menu():
             display_value = item['current']
             if item['type'] == 'password':
                 display_value = '(set)' if item['current'] and item['current'] != 'YOUR_RD_API_KEY_HERE' else '(not set)'
+            elif item['type'] == 'confirm':
+                display_value = "Enabled" if item['current'] else "Disabled"
             config_choices.append(
                 {"name": f"{item['description']}: {display_value}", "value": item}
             )
@@ -40,34 +42,38 @@ def handle_config_menu():
         if selected_item['type'] == 'text':
             new_value = questionary.text(
                 f"Enter new value for {selected_item['description']}:",
-                default=str(current_value) if current_value else ""
+                default=str(current_value) if current_value is not None else ""
             ).ask()
         elif selected_item['type'] == 'select':
             new_value = questionary.select(
                 f"Select new value for {selected_item['description']}:",
                 choices=selected_item['options'],
-                default=str(current_value) if current_value else selected_item['options'][0]
+                default=str(current_value) if current_value is not None else (selected_item['options'][0] if selected_item['options'] else "")
             ).ask()
         elif selected_item['type'] == 'password':
-            # For password, don't show current value directly, just prompt for new one
             new_value = questionary.password(
                 f"Enter new {selected_item['description']} (leave empty to keep current):"
             ).ask()
             
-            # If user enters empty string or cancels for password, treat as "keep current"
-            if not new_value:
+            if not new_value: # User entered empty string or cancelled
                 print("No new API key entered. Keeping current key.")
-                # In this case, we don't save anything, just re-loop the menu
-                continue 
+                continue # Re-loop the config menu without changing the key
+        elif selected_item['type'] == 'confirm': # Handle boolean confirm type
+            new_value = questionary.confirm(
+                f"Set {selected_item['description']} to 'Yes' (enabled)?",
+                default=bool(current_value)
+            ).ask()
+            # questionary.confirm returns True/False or None if cancelled
+            if new_value is None: # User cancelled confirm dialog
+                continue # Re-loop config menu
             
-        if new_value is not None: # Check if a value was provided/selected
+        if new_value is not None: # Check if a value was provided/selected (excluding cancelled confirm)
             try:
-                # Special handling for API key to ensure placeholder is used if intentionally cleared/left empty
+                # Special handling for API key to ensure placeholder is used if intentionally cleared
                 if selected_item['section'] == "rd" and selected_item['key'] == "api_key":
-                    if not new_value: # If it's an empty string, set placeholder
-                        config.save_config_value(selected_item['section'], selected_item['key'], "YOUR_RD_API_KEY_HERE")
-                    else:
-                        config.save_config_value(selected_item['section'], selected_item['key'], new_value)
+                    # If new_value is empty string (e.g. from text input), save placeholder
+                    save_value = new_value if new_value else "YOUR_RD_API_KEY_HERE"
+                    config.save_config_value(selected_item['section'], selected_item['key'], save_value)
                 else:
                     config.save_config_value(selected_item['section'], selected_item['key'], new_value)
                 print("Setting updated successfully.")
