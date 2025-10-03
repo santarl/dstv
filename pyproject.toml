@@ -9,6 +9,11 @@ authors = [
     { name = "santarl", email = "rfsjay@gmail.com" },
 ]
 keywords = ["cli", "debrid", "terminal"]
+dependencies = [
+    "toml",
+    "requests",
+    "questionary"
+]
 
 # Define the 'dstv' command-line entry point
 [project.scripts]
