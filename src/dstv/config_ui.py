@@ -5,7 +5,7 @@ from typing import List, Dict, Any
 
 from . import config
 from .config import ConfigError
-from . import history_db # Import history_db to offer history clearing
+from . import history_db
 
 
 def handle_config_menu():
@@ -14,7 +14,6 @@ def handle_config_menu():
         print("\n--- Configuration Menu ---")
         configurable_items = config.get_configurable_items()
         
-        # Prepare choices for the config menu
         config_choices = []
         for item in configurable_items:
             display_value = item['current']
@@ -26,7 +25,7 @@ def handle_config_menu():
                 {"name": f"{item['description']}: {display_value}", "value": item}
             )
         
-        # Add specific actions for history management
+        config_choices.append(questionary.Separator())
         config_choices.append({"name": "Clear All History Entries", "value": "clear_history_action"})
         config_choices.append({"name": "Back to Main Menu", "value": "back"})
 
@@ -36,15 +35,14 @@ def handle_config_menu():
         ).ask()
 
         if choice == "back" or choice is None:
-            return # Exit config menu
+            return
         
         if choice == "clear_history_action":
             if questionary.confirm("Are you sure you want to clear ALL history entries? This cannot be undone.").ask():
-                history_db.clear_history()
-                print("History cleared successfully.")
-            continue # Re-show config menu
+                history_db.history_db.clear_history()
+                print("All history entries cleared.")
+            continue
 
-        # User selected a configurable item
         selected_item = choice
         print(f"\nModifying: {selected_item['description']}")
         current_value = selected_item['current']
@@ -79,11 +77,15 @@ def handle_config_menu():
             
         if new_value_raw is not None:
             try:
+                new_value: Any
                 # Type conversion for integer values
                 if selected_item.get('value_type') == 'int':
                     try:
                         new_value = int(new_value_raw)
-                        if new_value < 0:
+                        if new_value < 1 and selected_item['key'] == 'stremio_results_per_page': # Stremio results > 0
+                            print("Value must be a positive integer. Not saving.", file=sys.stderr)
+                            continue
+                        if new_value < 0: # General negative check
                             print("Value must be a non-negative integer. Not saving.", file=sys.stderr)
                             continue
                     except ValueError:

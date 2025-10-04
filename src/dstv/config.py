@@ -6,7 +6,7 @@ from typing import Dict, Any, Tuple, List
 
 CONFIG_FILE_NAME = "dstv.toml"
 CONFIG_DIR_NAME = "dstv"
-HISTORY_FILE_NAME = "history.jsonl" # New: History file name
+HISTORY_FILE_NAME = "history.jsonl"
 
 class ConfigError(Exception):
     """Custom exception for configuration related errors."""
@@ -18,12 +18,12 @@ def get_config_path() -> Path:
     """
     return Path.home() / ".config" / CONFIG_DIR_NAME / CONFIG_FILE_NAME
 
-def get_history_file_path() -> Path: # New function
+def get_history_file_path() -> Path:
     """
     Determines the path to the history file.
     """
     config_dir = Path.home() / ".config" / CONFIG_DIR_NAME
-    config_dir.mkdir(parents=True, exist_ok=True) # Ensure config dir exists for history
+    config_dir.mkdir(parents=True, exist_ok=True)
     return config_dir / HISTORY_FILE_NAME
 
 
@@ -48,7 +48,7 @@ def _ensure_config_file_exists() -> Tuple[Path, Path]:
             "general": {
                 "default_action": "ask",
                 "enable_strm_options": False,
-                "history_limit": 100 # New: Limit for history entries
+                "history_limit": 100
             },
             "player": {
                 "default": "mpv",
@@ -65,6 +65,10 @@ def _ensure_config_file_exists() -> Tuple[Path, Path]:
             "strm": {
                 "strm_output_path": "./strm_files",
                 "download_path_for_strm_creation": "./downloads_for_strm"
+            },
+            "stremio": { # New section for Stremio/Torrentio integration
+                "torrentio_base_url": "https://torrentio.strem.fun", # Default Torrentio URL
+                "results_per_page": 25 # Number of Stremio results to display per page
             }
         }
         with open(config_path, "w") as f:
@@ -82,7 +86,7 @@ def load_config() -> Dict[str, Any]:
     config_data: Dict[str, Any] = {}
 
     try:
-        with open(config_path, "r") as f:
+        with open(config_path, "r", encoding="utf-8") as f:
             config_data = toml.load(f)
     except Exception as e:
         raise ConfigError(f"Error loading configuration from {config_path}: {e}\n"
@@ -94,6 +98,7 @@ def load_config() -> Dict[str, Any]:
     if "player" not in config_data: config_data["player"] = {}
     if "downloader" not in config_data: config_data["downloader"] = {}
     if "strm" not in config_data: config_data["strm"] = {}
+    if "stremio" not in config_data: config_data["stremio"] = {} # New stremio section
 
     # Add default values for new settings if they are missing
     if "api_key" not in config_data["rd"]:
@@ -103,7 +108,7 @@ def load_config() -> Dict[str, Any]:
         config_data["general"]["default_action"] = "ask"
     if "enable_strm_options" not in config_data["general"]:
         config_data["general"]["enable_strm_options"] = False
-    if "history_limit" not in config_data["general"]: # New history limit setting
+    if "history_limit" not in config_data["general"]:
         config_data["general"]["history_limit"] = 100
 
     if "default" not in config_data["player"]:
@@ -129,6 +134,11 @@ def load_config() -> Dict[str, Any]:
     if "download_path_for_strm_creation" not in config_data["strm"]:
         config_data["strm"]["download_path_for_strm_creation"] = "./downloads_for_strm"
 
+    if "torrentio_base_url" not in config_data["stremio"]: # New stremio settings
+        config_data["stremio"]["torrentio_base_url"] = "https://torrentio.strem.fun"
+    if "results_per_page" not in config_data["stremio"]:
+        config_data["stremio"]["results_per_page"] = 25
+
 
     return config_data
 
@@ -145,7 +155,7 @@ def save_config_value(section: str, key: str, value: Any) -> None:
     config_data[section][key] = value
 
     try:
-        with open(config_path, "w") as f:
+        with open(config_path, "w", encoding="utf-8") as f:
             toml.dump(config_data, f)
         print(f"Configuration saved to {config_path}")
     except Exception as e:
@@ -183,9 +193,18 @@ def get_enable_strm_options() -> bool:
     """Retrieves whether .strm file options are enabled."""
     return load_config().get("general", {}).get("enable_strm_options", False)
 
-def get_history_limit() -> int: # New getter
+def get_history_limit() -> int:
     """Retrieves the history limit."""
     return load_config().get("general", {}).get("history_limit", 100)
+
+def get_torrentio_base_url() -> str: # New getter
+    """Retrieves the Torrentio base URL."""
+    return load_config().get("stremio", {}).get("torrentio_base_url", "https://torrentio.strem.fun")
+
+def get_stremio_results_per_page() -> int: # New getter
+    """Retrieves the number of Stremio results to display per page."""
+    return load_config().get("stremio", {}).get("results_per_page", 25)
+
 
 def get_player_settings() -> Dict[str, str]:
     """Retrieves player configuration."""
@@ -237,7 +256,7 @@ def get_configurable_items() -> List[Dict[str, Any]]:
     return [
         {"section": "general", "key": "default_action", "description": "Default Action (single/multiple links)", "type": "select", "options": ["ask", "play", "download"], "current": current_config.get("general", {}).get("default_action")},
         {"section": "general", "key": "enable_strm_options", "description": "Enable .strm File Operations", "type": "confirm", "current": current_config.get("general", {}).get("enable_strm_options")},
-        {"section": "general", "key": "history_limit", "description": "History Limit (number of entries)", "type": "text", "current": current_config.get("general", {}).get("history_limit"), "value_type": "int"}, # New
+        {"section": "general", "key": "history_limit", "description": "History Limit (number of entries)", "type": "text", "current": current_config.get("general", {}).get("history_limit"), "value_type": "int"},
         
         {"section": "player", "key": "mpv_path", "description": "MPV Player Path", "type": "text", "current": current_config.get("player", {}).get("mpv_path")},
         {"section": "player", "key": "mpv_args", "description": "MPV Player Arguments", "type": "text", "current": current_config.get("player", {}).get("mpv_args")},
@@ -250,6 +269,10 @@ def get_configurable_items() -> List[Dict[str, Any]]:
 
         {"section": "strm", "key": "strm_output_path", "description": ".strm File Output Path", "type": "text", "current": current_config.get("strm", {}).get("strm_output_path")},
         {"section": "strm", "key": "download_path_for_strm_creation", "description": "Download Path for .strm Creation", "type": "text", "current": current_config.get("strm", {}).get("download_path_for_strm_creation")},
+
+        # Stremio/Torrentio settings
+        {"section": "stremio", "key": "torrentio_base_url", "description": "Torrentio Base URL", "type": "text", "current": current_config.get("stremio", {}).get("torrentio_base_url")},
+        {"section": "stremio", "key": "results_per_page", "description": "Stremio Results Per Page", "type": "text", "current": current_config.get("stremio", {}).get("results_per_page"), "value_type": "int"},
 
         {"section": "rd", "key": "api_key", "description": "Real-Debrid API Key", "type": "password", "current": "(set)" if current_config.get("rd", {}).get("api_key") and current_config.get("rd", {}).get("api_key") != "YOUR_RD_API_KEY_HERE" else "(not set)"},
     ]
@@ -266,6 +289,8 @@ if __name__ == "__main__":
         print(f"\nDefault Action: {get_default_action()}")
         print(f"Enable STRM: {get_enable_strm_options()}")
         print(f"History Limit: {get_history_limit()}")
+        print(f"Torrentio URL: {get_torrentio_base_url()}")
+        print(f"Stremio Results Per Page: {get_stremio_results_per_page()}")
         player_settings = get_player_settings()
         print(f"Player: {player_settings['default']}, Path: {player_settings['path']}, Args: '{player_settings['args']}'")
         downloader_settings = get_downloader_settings()
