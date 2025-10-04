@@ -6,7 +6,7 @@ from typing import List, Dict, Any
 from . import config
 from .config import ConfigError
 from . import history_db
-from . import stremio_api # New import for cache clearing
+from . import stremio_api
 
 
 def handle_config_menu():
@@ -28,7 +28,9 @@ def handle_config_menu():
         
         config_choices.append(questionary.Separator())
         config_choices.append({"name": "Clear All History Entries", "value": "clear_history_action"})
-        config_choices.append({"name": "Clear Stremio API Cache", "value": "clear_stremio_cache_action"}) # New clear cache option
+        config_choices.append({"name": "Clear Stremio API Cache", "value": "clear_stremio_cache_action"})
+        # Add new clear IMDB API cache option
+        config_choices.append({"name": "Clear IMDB API Cache", "value": "clear_imdb_api_cache_action"}) # New option
         config_choices.append({"name": "Back to Main Menu", "value": "back"})
 
         choice = questionary.select(
@@ -45,9 +47,16 @@ def handle_config_menu():
                 print("All history entries cleared.")
             continue
         
-        if choice == "clear_stremio_cache_action": # Handle clear stremio cache
+        if choice == "clear_stremio_cache_action":
             if questionary.confirm("Are you sure you want to clear the Stremio API cache?").ask():
                 stremio_api.stremio_cache.clear()
+            continue
+
+        if choice == "clear_imdb_api_cache_action": # Handle clear imdb cache
+            if questionary.confirm("Are you sure you want to clear the IMDB API cache?").ask():
+                # We will create imdb_api module and its cache instance in the next commit
+                # For now, this is a placeholder. Will be corrected in next commit.
+                print("IMDB API cache clear functionality coming in next commit.", file=sys.stderr)
             continue
 
         selected_item = choice
@@ -88,7 +97,7 @@ def handle_config_menu():
                 if selected_item.get('value_type') == 'int':
                     try:
                         new_value = int(new_value_raw)
-                        if new_value < 1 and selected_item['key'] in ['results_per_page', 'stremio_cache_ttl_seconds']:
+                        if new_value < 1 and selected_item['key'] in ['results_per_page', 'stremio_cache_ttl_seconds', 'imdb_cache_ttl_seconds']:
                             print("Value must be a positive integer. Not saving.", file=sys.stderr)
                             continue
                         if new_value < 0:
