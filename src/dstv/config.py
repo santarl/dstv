@@ -7,6 +7,7 @@ from typing import Dict, Any, Tuple, List
 CONFIG_FILE_NAME = "dstv.toml"
 CONFIG_DIR_NAME = "dstv"
 HISTORY_FILE_NAME = "history.jsonl"
+STREMIO_CACHE_FILE_NAME = "stremio_cache.jsonl" # New: Stremio cache file name
 
 class ConfigError(Exception):
     """Custom exception for configuration related errors."""
@@ -25,6 +26,14 @@ def get_history_file_path() -> Path:
     config_dir = Path.home() / ".config" / CONFIG_DIR_NAME
     config_dir.mkdir(parents=True, exist_ok=True)
     return config_dir / HISTORY_FILE_NAME
+
+def get_stremio_cache_file_path() -> Path: # New function
+    """
+    Determines the path to the Stremio cache file.
+    """
+    config_dir = Path.home() / ".config" / CONFIG_DIR_NAME
+    config_dir.mkdir(parents=True, exist_ok=True)
+    return config_dir / STREMIO_CACHE_FILE_NAME
 
 
 def _ensure_config_file_exists() -> Tuple[Path, Path]:
@@ -66,12 +75,13 @@ def _ensure_config_file_exists() -> Tuple[Path, Path]:
                 "strm_output_path": "./strm_files",
                 "download_path_for_strm_creation": "./downloads_for_strm"
             },
-            "stremio": { # New section for Stremio/Torrentio integration
-                "torrentio_base_url": "https://torrentio.strem.fun", # Default Torrentio URL
-                "results_per_page": 25 # Number of Stremio results to display per page
+            "stremio": {
+                "torrentio_base_url": "https://torrentio.strem.fun",
+                "results_per_page": 25,
+                "stremio_cache_ttl_seconds": 3600 # New: Cache TTL (1 hour)
             }
         }
-        with open(config_path, "w") as f:
+        with open(config_path, "w", encoding="utf-8") as f:
             toml.dump(initial_config, f)
     return config_path, config_dir
 
@@ -98,7 +108,7 @@ def load_config() -> Dict[str, Any]:
     if "player" not in config_data: config_data["player"] = {}
     if "downloader" not in config_data: config_data["downloader"] = {}
     if "strm" not in config_data: config_data["strm"] = {}
-    if "stremio" not in config_data: config_data["stremio"] = {} # New stremio section
+    if "stremio" not in config_data: config_data["stremio"] = {}
 
     # Add default values for new settings if they are missing
     if "api_key" not in config_data["rd"]:
@@ -134,10 +144,12 @@ def load_config() -> Dict[str, Any]:
     if "download_path_for_strm_creation" not in config_data["strm"]:
         config_data["strm"]["download_path_for_strm_creation"] = "./downloads_for_strm"
 
-    if "torrentio_base_url" not in config_data["stremio"]: # New stremio settings
+    if "torrentio_base_url" not in config_data["stremio"]:
         config_data["stremio"]["torrentio_base_url"] = "https://torrentio.strem.fun"
     if "results_per_page" not in config_data["stremio"]:
         config_data["stremio"]["results_per_page"] = 25
+    if "stremio_cache_ttl_seconds" not in config_data["stremio"]: # New cache TTL setting
+        config_data["stremio"]["stremio_cache_ttl_seconds"] = 3600
 
 
     return config_data
@@ -197,13 +209,17 @@ def get_history_limit() -> int:
     """Retrieves the history limit."""
     return load_config().get("general", {}).get("history_limit", 100)
 
-def get_torrentio_base_url() -> str: # New getter
+def get_torrentio_base_url() -> str:
     """Retrieves the Torrentio base URL."""
     return load_config().get("stremio", {}).get("torrentio_base_url", "https://torrentio.strem.fun")
 
-def get_stremio_results_per_page() -> int: # New getter
+def get_stremio_results_per_page() -> int:
     """Retrieves the number of Stremio results to display per page."""
     return load_config().get("stremio", {}).get("results_per_page", 25)
+
+def get_stremio_cache_ttl_seconds() -> int: # New getter
+    """Retrieves the Stremio API cache TTL in seconds."""
+    return load_config().get("stremio", {}).get("stremio_cache_ttl_seconds", 3600)
 
 
 def get_player_settings() -> Dict[str, str]:
@@ -270,9 +286,9 @@ def get_configurable_items() -> List[Dict[str, Any]]:
         {"section": "strm", "key": "strm_output_path", "description": ".strm File Output Path", "type": "text", "current": current_config.get("strm", {}).get("strm_output_path")},
         {"section": "strm", "key": "download_path_for_strm_creation", "description": "Download Path for .strm Creation", "type": "text", "current": current_config.get("strm", {}).get("download_path_for_strm_creation")},
 
-        # Stremio/Torrentio settings
         {"section": "stremio", "key": "torrentio_base_url", "description": "Torrentio Base URL", "type": "text", "current": current_config.get("stremio", {}).get("torrentio_base_url")},
         {"section": "stremio", "key": "results_per_page", "description": "Stremio Results Per Page", "type": "text", "current": current_config.get("stremio", {}).get("results_per_page"), "value_type": "int"},
+        {"section": "stremio", "key": "stremio_cache_ttl_seconds", "description": "Stremio Cache TTL (seconds)", "type": "text", "current": current_config.get("stremio", {}).get("stremio_cache_ttl_seconds"), "value_type": "int"}, # New
 
         {"section": "rd", "key": "api_key", "description": "Real-Debrid API Key", "type": "password", "current": "(set)" if current_config.get("rd", {}).get("api_key") and current_config.get("rd", {}).get("api_key") != "YOUR_RD_API_KEY_HERE" else "(not set)"},
     ]
@@ -291,6 +307,7 @@ if __name__ == "__main__":
         print(f"History Limit: {get_history_limit()}")
         print(f"Torrentio URL: {get_torrentio_base_url()}")
         print(f"Stremio Results Per Page: {get_stremio_results_per_page()}")
+        print(f"Stremio Cache TTL: {get_stremio_cache_ttl_seconds()}")
         player_settings = get_player_settings()
         print(f"Player: {player_settings['default']}, Path: {player_settings['path']}, Args: '{player_settings['args']}'")
         downloader_settings = get_downloader_settings()

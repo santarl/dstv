@@ -6,6 +6,7 @@ from typing import List, Dict, Any
 from . import config
 from .config import ConfigError
 from . import history_db
+from . import stremio_api # New import for cache clearing
 
 
 def handle_config_menu():
@@ -27,6 +28,7 @@ def handle_config_menu():
         
         config_choices.append(questionary.Separator())
         config_choices.append({"name": "Clear All History Entries", "value": "clear_history_action"})
+        config_choices.append({"name": "Clear Stremio API Cache", "value": "clear_stremio_cache_action"}) # New clear cache option
         config_choices.append({"name": "Back to Main Menu", "value": "back"})
 
         choice = questionary.select(
@@ -41,6 +43,11 @@ def handle_config_menu():
             if questionary.confirm("Are you sure you want to clear ALL history entries? This cannot be undone.").ask():
                 history_db.history_db.clear_history()
                 print("All history entries cleared.")
+            continue
+        
+        if choice == "clear_stremio_cache_action": # Handle clear stremio cache
+            if questionary.confirm("Are you sure you want to clear the Stremio API cache?").ask():
+                stremio_api.stremio_cache.clear()
             continue
 
         selected_item = choice
@@ -78,14 +85,13 @@ def handle_config_menu():
         if new_value_raw is not None:
             try:
                 new_value: Any
-                # Type conversion for integer values
                 if selected_item.get('value_type') == 'int':
                     try:
                         new_value = int(new_value_raw)
-                        if new_value < 1 and selected_item['key'] == 'stremio_results_per_page': # Stremio results > 0
+                        if new_value < 1 and selected_item['key'] in ['results_per_page', 'stremio_cache_ttl_seconds']:
                             print("Value must be a positive integer. Not saving.", file=sys.stderr)
                             continue
-                        if new_value < 0: # General negative check
+                        if new_value < 0:
                             print("Value must be a non-negative integer. Not saving.", file=sys.stderr)
                             continue
                     except ValueError:

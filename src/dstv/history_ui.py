@@ -1,12 +1,14 @@
 # src/dstv/history_ui.py
 import questionary
 import datetime
+import sys
+import re # Added for IMDB ID extraction
 from typing import List
 
 from . import history_db
-from . import link_actions_ui
 from . import link_resolver
 from . import cli_utils
+from . import link_actions_ui
 
 def handle_history_menu():
     """Interactive menu for viewing and managing history entries."""
@@ -65,10 +67,10 @@ def _handle_selected_history_entry(entry: history_db.HistoryEntry, index: int):
         print(f"Original Content: {entry.content}")
         timestamp_str = datetime.datetime.fromtimestamp(entry.timestamp).strftime("%Y-%m-%d %H:%M:%S")
         print(f"Recorded: {timestamp_str}")
-        print(f"Resolved Link Count: {len(entry.resolved_links)}") # Display count instead of actual links
+        print(f"Resolved Link Count: {len(entry.resolved_links)}")
 
         entry_actions = [
-            {"name": "View Resolved Links", "value": "view_resolved"}, # New option
+            {"name": "View Resolved Links", "value": "view_resolved"},
             {"name": "Re-resolve (re-process this entry)", "value": "re_resolve"},
             {"name": "Perform actions on resolved links", "value": "actions"},
             {"name": "Delete this entry", "value": "delete"},
@@ -83,13 +85,12 @@ def _handle_selected_history_entry(entry: history_db.HistoryEntry, index: int):
         if action_choice == "back" or action_choice is None:
             return
         
-        if action_choice == "view_resolved": # Handle new view option
+        if action_choice == "view_resolved":
             if entry.resolved_links:
                 print("\n--- Resolved Links ---")
                 for i, link in enumerate(entry.resolved_links):
                     print(f"  {i+1}. {cli_utils._get_filename_from_url(link)} ({link})")
                 print("--------------------")
-                # No return, stay in the entry details menu
             else:
                 print("No resolved links available for this entry.")
             
@@ -99,8 +100,18 @@ def _handle_selected_history_entry(entry: history_db.HistoryEntry, index: int):
                 link_resolver.handle_magnet_link(entry.content)
             elif entry.entry_type == "url":
                 link_resolver.handle_url_link(entry.content)
+            elif entry.entry_type == "stremio": # Handle Stremio re-resolve specifically
+                # Extract the original IMDB ID from the content string
+                # e.g., "Stremio: tt7660850:4:6 -> Succession S04E06..."
+                imdb_match = re.search(r"Stremio: (tt\d{7,8}(?::\d+)?(?::\d+)?)", entry.content)
+                if imdb_match:
+                    original_imdb_id = imdb_match.group(1)
+                    link_resolver.handle_stremio_search(original_imdb_id)
+                else:
+                    print(f"Could not extract original IMDB ID from history entry: {entry.content}", file=sys.stderr)
+            
             print("Re-resolution attempt complete. Check output above.")
-            return # After re-resolve, go back to main history menu
+            return
         elif action_choice == "actions":
             if entry.resolved_links:
                 link_actions_ui.show_link_actions_menu(entry.resolved_links)
