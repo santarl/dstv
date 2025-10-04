@@ -91,47 +91,53 @@ def download_and_create_local_strm(direct_links: List[str]):
 def _show_create_remote_strm_menu(links: List[str]):
     """Menu for creating .strm files linking to remote media."""
     while True:
-        remote_strm_choices = [
+        # Prepare choices for checkbox. Value is the link itself.
+        strm_choices = [
             {"name": f"Create .strm for: {cli_utils._get_filename_from_url(link)}", "value": link} for link in links
         ]
-        if len(links) > 1:
-            remote_strm_choices.append({"name": "Create .strm for ALL remote media", "value": "create_strm_all"})
-        remote_strm_choices.append({"name": "Back", "value": "back"})
 
-        choice = questionary.select(
-            "Create .strm files (linking to remote media):",
-            choices=remote_strm_choices
+        print("\n--- Create .strm files (linking to remote media) ---")
+        selected_links_from_checkbox = questionary.checkbox(
+            "Select media to create .strm files for (Space to select, Enter to confirm, Esc to cancel):",
+            choices=strm_choices,
         ).ask()
 
-        if choice == "create_strm_all":
-            create_strm_from_direct_link(links)
-        elif choice == "back" or choice is None:
-            return
-        else: # Individual link selected
-            create_strm_from_direct_link([choice])
+        if selected_links_from_checkbox is None: # User pressed Esc or cancelled
+            print(".strm creation cancelled.")
+            return # Go back to previous menu (_show_strm_menu)
+
+        if not selected_links_from_checkbox: # No files selected, but confirmed
+            print("No media selected for .strm creation. Returning to .strm menu.")
+            continue # Show remote strm menu again
+        
+        create_strm_from_direct_link(selected_links_from_checkbox)
+        # After action, the loop continues to show the menu again.
 
 
 def _show_download_local_strm_menu(links: List[str]):
     """Menu for downloading media locally and then creating .strm files."""
     while True:
+        # Prepare choices for checkbox. Value is the link itself.
         local_strm_choices = [
             {"name": f"Download & Create .strm for: {cli_utils._get_filename_from_url(link)}", "value": link} for link in links
         ]
-        if len(links) > 1:
-            local_strm_choices.append({"name": "Download & Create .strm for ALL local media", "value": "download_local_strm_all"})
-        local_strm_choices.append({"name": "Back", "value": "back"})
 
-        choice = questionary.select(
-            "Download media locally & Create .strm files (linking to local media):",
-            choices=local_strm_choices
+        print("\n--- Download media locally & Create .strm files (linking to local media) ---")
+        selected_links_from_checkbox = questionary.checkbox(
+            "Select media to download & create .strm files for (Space to select, Enter to confirm, Esc to cancel):",
+            choices=local_strm_choices,
         ).ask()
 
-        if choice == "download_local_strm_all":
-            download_and_create_local_strm(links)
-        elif choice == "back" or choice is None:
-            return
-        else: # Individual link selected
-            download_and_create_local_strm([choice])
+        if selected_links_from_checkbox is None: # User pressed Esc or cancelled
+            print("Download and .strm creation cancelled.")
+            return # Go back to previous menu (_show_strm_menu)
+
+        if not selected_links_from_checkbox: # No files selected, but confirmed
+            print("No media selected for download and .strm creation. Returning to .strm menu.")
+            continue # Show local strm menu again
+        
+        download_and_create_local_strm(selected_links_from_checkbox)
+        # After action, the loop continues to show the menu again.
 
 
 def _show_strm_menu(links: List[str]):
