@@ -61,12 +61,12 @@ def handle_config_menu():
         
         if choice == "clear_imdb_seasons_cache_action":
             if questionary.confirm("Are you sure you want to clear the IMDB API seasons cache?").ask():
-                imdb_api.imdb_seasons_cache.clear_all() # Corrected call
+                imdb_api.imdb_seasons_cache.clear_all()
             continue
 
         if choice == "clear_imdb_episodes_cache_action":
             if questionary.confirm("Are you sure you want to clear the IMDB API episodes cache?").ask():
-                imdb_api.imdb_episodes_cache.clear_all() # Corrected call
+                imdb_api.imdb_episodes_cache.clear_all()
             continue
 
         selected_item = choice
@@ -107,14 +107,25 @@ def handle_config_menu():
                 if selected_item.get('value_type') == 'int':
                     try:
                         new_value = int(new_value_raw)
-                        if new_value < 1 and selected_item['key'] in ['results_per_page', 'stremio_cache_ttl_seconds', 'imdb_search_cache_ttl_seconds', 'imdb_seasons_cache_ttl_seconds', 'imdb_episodes_cache_ttl_seconds']:
-                            print("Value must be a positive integer. Not saving.", file=sys.stderr)
-                            continue
-                        if new_value < 0:
+                        # Allow float for delay (e.g., 0.5)
+                        if selected_item['key'] in ['results_per_page', 'stremio_cache_ttl_seconds', 'imdb_search_cache_ttl_seconds', 'imdb_seasons_cache_ttl_seconds', 'imdb_episodes_cache_ttl_seconds', 'stremio_cached_filter_batch_size']:
+                            if new_value < 1:
+                                print("Value must be a positive integer. Not saving.", file=sys.stderr)
+                                continue
+                        elif new_value < 0: # General negative check for other int fields
                             print("Value must be a non-negative integer. Not saving.", file=sys.stderr)
                             continue
                     except ValueError:
                         print("Invalid input. Please enter an integer value. Not saving.", file=sys.stderr)
+                        continue
+                elif selected_item.get('value_type') == 'float': # Handle float for delay
+                    try:
+                        new_value = float(new_value_raw)
+                        if new_value < 0:
+                            print("Value must be a non-negative number. Not saving.", file=sys.stderr)
+                            continue
+                    except ValueError:
+                        print("Invalid input. Please enter a number. Not saving.", file=sys.stderr)
                         continue
                 else:
                     new_value = new_value_raw

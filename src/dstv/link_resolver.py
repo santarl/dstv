@@ -10,7 +10,7 @@ from typing import List, Dict, Any, Optional, Tuple
 from . import config
 from .config import ConfigError
 from . import cli_utils
-from . import link_actions_ui # ENSURE THIS IS PRESENT AND CORRECT
+from . import link_actions_ui
 from . import history_db
 from . import rd_client
 from . import stremio_api
@@ -28,7 +28,6 @@ GENERAL_TEXT_QUERY_PATTERN = re.compile(r"^[a-zA-Z0-9\s.-]+$")
 def _handle_resolved_links(original_content: str, entry_type: str, final_direct_links: List[str]):
     """Handles the resolved direct links based on config or user interaction, and records history."""
     
-    # History is now recorded AFTER final_direct_links are known.
     history_db.history_db.add_entry(entry_type, original_content, final_direct_links)
 
     if not final_direct_links:
@@ -180,7 +179,7 @@ def _resolve_stremio_stream_to_direct_link(info_hash: str, file_idx: Optional[in
         final_direct_links = []
         print("Fetching final direct download links from Real-Debrid...")
         for i, link in enumerate(intermediate_links):
-            sys.stdout.write(f"\r  Unrestricting intermediate link {i+1}/{len(intermediate_links)}...")
+            sys.stdout.write(f"\r  Processing link {i+1}/{len(intermediate_links)}...")
             sys.stdout.flush()
             try:
                 unrestrict_response = rd_client.unrestrict_link(link)
@@ -247,6 +246,9 @@ def handle_stremio_search(imdb_id_for_history: str, selected_imdb_id: Optional[s
                 _handle_resolved_links(imdb_id_for_history, "stremio", [])
                 return
 
+            # Sort streams by seeders (descending)
+            streams.sort(key=lambda s: int(re.search(r'👤 (\d+)', s.get("title", "")).group(1)) if re.search(r'👤 (\d+)', s.get("title", "")) else 0, reverse=True)
+
             print(f"Found {len(streams)} streams. Use interactive filter to narrow down.")
             
             def stream_display_func(stream_item: Dict[str, Any]) -> str:
@@ -258,11 +260,17 @@ def handle_stremio_search(imdb_id_for_history: str, selected_imdb_id: Optional[s
                 size = size_match.group(1) if size_match else "N/A"
                 seeders_match = re.search(r'👤 (\d+)', stream_item.get("title", ""))
                 seeders = seeders_match.group(1) if seeders_match else "N/A"
+                    
                 return f"[{stream_name}] {main_title} ({filename_hint}) [Size: {size}, Seeders: {seeders}]"
             
             special_controls = [
                 {"name": "Force Fetch (Bypass Cache)", "value": "force_fetch_stremio"},
             ]
+
+            # If configurable filter is enabled, add the filter option
+            if config.get_enable_stremio_cached_filter(): # Conditional display
+                special_controls.append({"name": "Filter by Real-Debrid Cached Status", "value": "filter_rd_cached"})
+
 
             selected_choice_value = cli_utils._filter_and_select_items(
                 streams,
@@ -281,6 +289,85 @@ def handle_stremio_search(imdb_id_for_history: str, selected_imdb_id: Optional[s
                 print("Forcing fresh fetch from Torrentio...", file=sys.stderr)
                 streams = stremio_api.get_stremio_streams(media_type, imdb_id, season, episode, force_fetch=True)
                 continue
+            elif selected_choice_value == "filter_rd_cached": # Handle new filter option
+                # Implement iterative/batch cached filtering here
+                print(f"Checking Real-Debrid cache status for streams...", file=sys.stderr)
+                cached_streams_found = []
+                # Filter only streams that have an infoHash
+                streams_with_hashes = [s for s in streams if s.get("infoHash")]
+                info_hashes_to_check = [s.get("infoHash") for s in streams_with_hashes]
+                delay_seconds = config.get_stremio_cached_filter_delay_seconds()
+                
+                try:
+                    total_hashes = len(info_hashes_to_check)
+                    for i, info_hash in enumerate(info_hashes_to_check):
+                        sys.stderr.write(f"\r  Checking {i+1}/{total_hashes} ({total_hashes - (i+1)} left) - Found {len(cached_streams_found)} cached...")
+                        sys.stderr.flush()
+
+                        # Check cache status one by one with delay
+                        if rd_client.check_cached_magnet_status_one_by_one(info_hash, delay_seconds):
+                            # Find the original stream object
+                            for stream_item in streams_with_hashes: # Search in streams_with_hashes
+                                if stream_item.get("infoHash") == info_hash:
+                                    cached_streams_found.append(stream_item)
+                                    break
+                        
+                except KeyboardInterrupt:
+                    print("\nCache check interrupted by user.", file=sys.stderr)
+                    if cached_streams_found:
+                        print(f"{len(cached_streams_found)} cached streams found so far.", file=sys.stderr)
+                    else:
+                        print("No cached streams found before interruption.", file=sys.stderr)
+                    # Proceed to display what was found so far
+                finally:
+                    sys.stderr.write("\r" + " " * 80 + "\r") # Clear progress line
+                    sys.stderr.flush()
+                
+                if not cached_streams_found:
+                    print("No Real-Debrid cached streams found matching your criteria after check.", file=sys.stderr)
+                    if questionary.confirm("No cached streams found. Do you want to see all streams again?").ask():
+                        continue # Re-display all streams
+                    else:
+                        _handle_resolved_links(imdb_id_for_history, "stremio", [])
+                        return
+                
+                print(f"Displaying {len(cached_streams_found)} cached streams.", file=sys.stderr)
+                selected_from_cached = cli_utils._filter_and_select_items(
+                    cached_streams_found,
+                    stream_display_func,
+                    "Select a CACHED stream:",
+                    "stremio_results_per_page",
+                    "Cached Stremio streams",
+                    additional_controls=special_controls # Pass original controls for further actions
+                )
+                
+                # Handle return from the recursive call
+                if selected_from_cached == "back_control" or selected_from_cached is None:
+                    continue # Go back to the original (unfiltered) stream list menu
+                elif selected_from_cached == "force_fetch_stremio":
+                    print("Forcing fresh fetch from Torrentio...", file=sys.stderr)
+                    streams = stremio_api.get_stremio_streams(media_type, imdb_id, season, episode, force_fetch=True)
+                    continue
+                elif isinstance(selected_from_cached, dict): # A stream was selected from the cached list
+                    selected_stream = selected_from_cached
+                    info_hash = selected_stream.get("infoHash")
+                    file_idx = selected_stream.get("fileIdx")
+                    stream_title_for_history = selected_stream.get("title", "").split('\n')[0].strip()
+                    expected_filename = selected_stream.get("behaviorHints", {}).get("filename")
+                    
+                    if not info_hash:
+                        print("Error: Selected stream is missing 'infoHash'. Cannot unrestrict.", file=sys.stderr)
+                        _handle_resolved_links(imdb_id_for_history, "stremio", [])
+                        return
+                    
+                    print(f"\nAttempting to resolve stream: {stream_title_for_history} (InfoHash: {info_hash[:10]}...)")
+                    resolved_links = _resolve_stremio_stream_to_direct_link(info_hash, file_idx, expected_filename)
+                    _handle_resolved_links(f"Stremio: {imdb_id_for_history} -> {stream_title_for_history}", "stremio", resolved_links)
+                    return
+                else:
+                    print(f"Unexpected selection from cached filter: {selected_from_cached}", file=sys.stderr)
+                    continue
+
             elif isinstance(selected_choice_value, dict):
                 selected_stream = selected_choice_value
                 info_hash = selected_stream.get("infoHash")
@@ -497,13 +584,6 @@ def handle_search():
             print("Invalid input. Please enter a valid URL, Magnet Link, IMDB ID (e.g., tt7660850), or a search term (min 3 characters).", file=sys.stderr)
     except (rd_client.DebridAPIError, stremio_api.StremioAPIError, imdb_api.ImdbAPIError) as e:
         print(f"\nAPI Error during search: {e}", file=sys.stderr)
-        entry_type = "search_term"
-        if IMDB_ID_PATTERN.match(user_input) or IMDB_SERIES_PATTERN.match(user_input):
-            entry_type = "stremio"
-        elif MAGNET_PATTERN.match(user_input):
-            entry_type = "magnet"
-        elif URL_PATTERN.match(user_input):
-            entry_type = "url"
     except ConfigError as e:
         print(f"\nConfiguration error: {e}", file=sys.stderr)
         print("Please ensure your API key is correctly set before using search.", file=sys.stderr)
@@ -661,7 +741,7 @@ def _get_stremio_search_params_from_imdb(imdb_id: str, title_type: str) -> Tuple
 
             def episode_display_func(episode_item: Dict[str, Any]) -> str:
                 episode_num = episode_item.get("episodeNumber", "N/A")
-                title = episode_item.get("primaryTitle", "N/A")
+                title = episode_item.get("title", "N/A")
                 return f"E{episode_num}: {title}"
 
             episode_special_controls = [

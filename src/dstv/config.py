@@ -9,7 +9,7 @@ CONFIG_DIR_NAME = "dstv"
 HISTORY_FILE_NAME = "history.jsonl"
 STREMIO_CACHE_FILE_NAME = "stremio_cache.jsonl"
 IMDB_API_CACHE_FILE_NAME = "imdb_api_cache.jsonl"
-# Removed: IMDB_SEASONS_CACHE_FILE_NAME and IMDB_EPISODES_CACHE_FILE_NAME
+
 
 class ConfigError(Exception):
     """Custom exception for configuration related errors."""
@@ -21,7 +21,7 @@ def get_config_path() -> Path:
     """
     return Path.home() / ".config" / CONFIG_DIR_NAME / CONFIG_FILE_NAME
 
-def get_cache_dir_path() -> Path: # New function for cache subdirectory
+def get_cache_dir_path() -> Path:
     """
     Determines the path to the general cache directory within the config directory.
     """
@@ -41,15 +41,13 @@ def get_stremio_cache_file_path() -> Path:
     """
     Determines the path to the Stremio cache file.
     """
-    return get_cache_dir_path() / STREMIO_CACHE_FILE_NAME # Use new cache dir
+    return get_cache_dir_path() / STREMIO_CACHE_FILE_NAME
 
 def get_imdb_api_cache_file_path() -> Path:
     """
     Determines the path to the IMDB API cache file (for titles search).
     """
-    return get_cache_dir_path() / IMDB_API_CACHE_FILE_NAME # Use new cache dir
-
-# Removed: get_imdb_seasons_cache_file_path and get_imdb_episodes_cache_file_path
+    return get_cache_dir_path() / IMDB_API_CACHE_FILE_NAME
 
 
 def _ensure_config_file_exists() -> Tuple[Path, Path]:
@@ -94,12 +92,14 @@ def _ensure_config_file_exists() -> Tuple[Path, Path]:
             "stremio": {
                 "torrentio_base_url": "https://torrentio.strem.fun",
                 "results_per_page": 25,
-                "stremio_cache_ttl_seconds": 3600
+                "stremio_cache_ttl_seconds": 3600,
+                "enable_cached_filter": False, # Re-added
+                "stremio_cached_filter_delay_seconds": 0.5 # New: Delay between checks
             },
             "imdb_api": {
                 "base_url": "https://api.imdbapi.dev",
                 "results_per_page": 10,
-                "imdb_search_cache_ttl_seconds": 86400, # Renamed for clarity
+                "imdb_search_cache_ttl_seconds": 86400,
                 "imdb_seasons_cache_ttl_seconds": 2592000,
                 "imdb_episodes_cache_ttl_seconds": 86400
             }
@@ -174,12 +174,17 @@ def load_config() -> Dict[str, Any]:
         config_data["stremio"]["results_per_page"] = 25
     if "stremio_cache_ttl_seconds" not in config_data["stremio"]:
         config_data["stremio"]["stremio_cache_ttl_seconds"] = 3600
-    
+    if "enable_cached_filter" not in config_data["stremio"]:
+        config_data["stremio"]["enable_cached_filter"] = False
+    if "stremio_cached_filter_delay_seconds" not in config_data["stremio"]: # New delay setting
+        config_data["stremio"]["stremio_cached_filter_delay_seconds"] = 0.5
+
+
     if "base_url" not in config_data["imdb_api"]:
         config_data["imdb_api"]["base_url"] = "https://api.imdbapi.dev"
     if "results_per_page" not in config_data["imdb_api"]:
         config_data["imdb_api"]["results_per_page"] = 10
-    if "imdb_search_cache_ttl_seconds" not in config_data["imdb_api"]: # Updated key name
+    if "imdb_search_cache_ttl_seconds" not in config_data["imdb_api"]:
         config_data["imdb_api"]["imdb_search_cache_ttl_seconds"] = 86400
     if "imdb_seasons_cache_ttl_seconds" not in config_data["imdb_api"]:
         config_data["imdb_api"]["imdb_seasons_cache_ttl_seconds"] = 2592000
@@ -256,6 +261,15 @@ def get_stremio_cache_ttl_seconds() -> int:
     """Retrieves the Stremio API cache TTL in seconds."""
     return load_config().get("stremio", {}).get("stremio_cache_ttl_seconds", 3600)
 
+def get_enable_stremio_cached_filter() -> bool: # Re-added getter
+    """Retrieves whether filtering Stremio streams by Real-Debrid cache status is enabled."""
+    return load_config().get("stremio", {}).get("enable_cached_filter", False)
+
+def get_stremio_cached_filter_delay_seconds() -> float: # New getter
+    """Retrieves the delay between individual magnet checks for the cached filter."""
+    return float(load_config().get("stremio", {}).get("stremio_cached_filter_delay_seconds", 0.5))
+
+
 def get_imdb_api_base_url() -> str:
     """Retrieves the IMDB API base URL."""
     return load_config().get("imdb_api", {}).get("base_url", "https://api.imdbapi.dev")
@@ -264,7 +278,7 @@ def get_imdb_api_results_per_page() -> int:
     """Retrieves the number of IMDB API search results to display per page."""
     return load_config().get("imdb_api", {}).get("results_per_page", 10)
 
-def get_imdb_search_cache_ttl_seconds() -> int: # Renamed getter
+def get_imdb_search_cache_ttl_seconds() -> int:
     """Retrieves the IMDB API cache TTL for title searches in seconds."""
     return load_config().get("imdb_api", {}).get("imdb_search_cache_ttl_seconds", 86400)
 
@@ -344,6 +358,8 @@ def get_configurable_items() -> List[Dict[str, Any]]:
         {"section": "stremio", "key": "torrentio_base_url", "description": "Torrentio Base URL", "type": "text", "current": current_config.get("stremio", {}).get("torrentio_base_url")},
         {"section": "stremio", "key": "results_per_page", "description": "Stremio Results Per Page", "type": "text", "current": current_config.get("stremio", {}).get("results_per_page"), "value_type": "int"},
         {"section": "stremio", "key": "stremio_cache_ttl_seconds", "description": "Stremio Cache TTL (seconds)", "type": "text", "current": current_config.get("stremio", {}).get("stremio_cache_ttl_seconds"), "value_type": "int"},
+        {"section": "stremio", "key": "enable_cached_filter", "description": "Enable Real-Debrid Cached Filter for Streams", "type": "confirm", "current": current_config.get("stremio", {}).get("enable_cached_filter")},
+        {"section": "stremio", "key": "stremio_cached_filter_delay_seconds", "description": "Cached Filter Delay (seconds)", "type": "text", "current": current_config.get("stremio", {}).get("stremio_cached_filter_delay_seconds"), "value_type": "float"},
 
         {"section": "imdb_api", "key": "base_url", "description": "IMDB API Base URL", "type": "text", "current": current_config.get("imdb_api", {}).get("base_url")},
         {"section": "imdb_api", "key": "results_per_page", "description": "IMDB Search Results Per Page", "type": "text", "current": current_config.get("imdb_api", {}).get("results_per_page"), "value_type": "int"},
@@ -369,6 +385,8 @@ if __name__ == "__main__":
         print(f"Torrentio URL: {get_torrentio_base_url()}")
         print(f"Stremio Results Per Page: {get_stremio_results_per_page()}")
         print(f"Stremio Cache TTL: {get_stremio_cache_ttl_seconds()}")
+        print(f"Enable Stremio Cached Filter: {get_enable_stremio_cached_filter()}")
+        print(f"Stremio Cached Filter Delay: {get_stremio_cached_filter_delay_seconds()}")
         print(f"IMDB API URL: {get_imdb_api_base_url()}")
         print(f"IMDB Results Per Page: {get_imdb_api_results_per_page()}")
         print(f"IMDB Search Cache TTL: {get_imdb_search_cache_ttl_seconds()}")
