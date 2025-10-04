@@ -6,24 +6,21 @@ import subprocess
 import os
 import sys
 from typing import List, Dict, Any, Optional
+from pathlib import Path
 
 from . import config
 from . import rd_client
 from . import config_ui
+from . import strm_ui # New import for STRM UI module
 from .config import ConfigError
 
 # Regex patterns for identifying input types
 MAGNET_PATTERN = re.compile(r"^magnet:\?xt=urn:btih:[a-zA-Z0-9]{40,}.*$")
 URL_PATTERN = re.compile(r"^https?://.*$")
 
-def _get_filename_from_url(url: str) -> str:
-    """Attempts to extract a filename from a URL."""
-    path = url.split('?', 1)[0] # Remove query parameters
-    filename = os.path.basename(path)
-    if not filename:
-        return "downloaded_file" # Generic fallback
-    # Clean up any potential URL encoding artifacts or unwanted characters
-    return filename.replace('%20', ' ').replace('+', ' ')
+# Moved _get_filename_from_url to strm_ui and will likely move it to a common util later
+# For now, explicitly importing it for consistency if needed outside strm_ui
+_get_filename_from_url = strm_ui._get_filename_from_url
 
 
 def _execute_command(command: List[str], description: str, blocking: bool = False):
@@ -31,9 +28,9 @@ def _execute_command(command: List[str], description: str, blocking: bool = Fals
     print(f"\nAttempting to {description} with command: {' '.join(command)}")
     try:
         if blocking:
-            subprocess.run(command, check=True) # Blocks until command finishes
+            subprocess.run(command, check=True)
             print(f"{description.capitalize()} complete.")
-        else: # Non-blocking (e.g., if we had a non-blocking play option, not used currently for Play, Download, Copy)
+        else:
             subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                              stdin=subprocess.DEVNULL, close_fds=True, start_new_session=True)
             print(f"{description.capitalize()} initiated. It might be running in the background.")
@@ -83,7 +80,8 @@ def play_all_links_as_playlist(links: List[str]):
         print(f"An unexpected error occurred during playlist playback: {e}", file=sys.stderr)
 
 
-def download_link(link: str):
+# Modified to accept output_dir for STRM creation path
+def download_link(link: str, output_dir: Optional[Path] = None):
     """Downloads a single direct link using the configured downloader."""
     downloader_settings = config.get_downloader_settings()
     downloader_path = downloader_settings["path"]
@@ -96,22 +94,26 @@ def download_link(link: str):
     
     if default_downloader == "aria2c":
         command += downloader_args + [link]
+        if output_dir:
+            command += [f"--dir={output_dir}"]
         if "--out" not in downloader_args and "-o" not in downloader_args:
             command += [f"--out={filename}"]
     elif default_downloader == "curl":
         command += downloader_args + [link]
+        final_output_path = (output_dir / filename) if output_dir else filename
         if "-o" not in downloader_args:
-            command += ["-o", filename]
+            command += ["-o", str(final_output_path)]
         elif "-o" in downloader_args and downloader_args.index("-o") == len(downloader_args) -1:
-            command += [filename]
+            command += [str(final_output_path)]
     else:
         print(f"Error: Unsupported downloader '{default_downloader}'. Please check your config.toml.", file=sys.stderr)
         return
 
-    _execute_command(command, f"download link to {filename}", blocking=True)
+    _execute_command(command, f"download link to {filename}" + (f" in {output_dir}" if output_dir else ""), blocking=True)
 
 
-def download_all_links(links: List[str]):
+# Modified to accept output_dir for STRM creation path
+def download_all_links(links: List[str], output_dir: Optional[Path] = None):
     """Downloads all given direct links in a single command if possible, otherwise sequentially."""
     downloader_settings = config.get_downloader_settings()
     downloader_path = downloader_settings["path"]
@@ -122,16 +124,23 @@ def download_all_links(links: List[str]):
 
     if default_downloader == "aria2c":
         command += downloader_args + links
+        if output_dir:
+            command += [f"--dir={output_dir}"]
     elif default_downloader == "curl":
         command += downloader_args
-        if "-o" not in downloader_args and "-O" not in downloader_args:
-            command.append("-O")
+        if output_dir: # curl needs -o or -O BEFORE links
+            if "-o" not in downloader_args and "-O" not in downloader_args:
+                command.append("-O") # Use -O for multiple remote filenames
+            command += [f"--output-dir={output_dir}"] # curl has output-dir for multiple if -O used
+        else: # If no output_dir, use default filename behavior for multiple
+            if "-o" not in downloader_args and "-O" not in downloader_args:
+                command.append("-O")
         command += links
     else:
         print(f"Error: Unsupported downloader '{default_downloader}'. Please check your config.toml.", file=sys.stderr)
         return
 
-    _execute_command(command, f"download {len(links)} links", blocking=True)
+    _execute_command(command, f"download {len(links)} links" + (f" to {output_dir}" if output_dir else ""), blocking=True)
 
 
 def _copy_link_to_clipboard(link: str):
@@ -141,7 +150,7 @@ def _copy_link_to_clipboard(link: str):
             subprocess.run(["clip"], input=link.encode('utf-8'), check=True)
         elif sys.platform == "darwin":
             subprocess.run(["pbcopy"], input=link.encode('utf-8'), check=True)
-        else:
+        else: # Linux/WSL, usually requires xclip or xsel
             try:
                 subprocess.run(["xclip", "-selection", "clipboard"], input=link.encode('utf-8'), check=True)
             except FileNotFoundError:
@@ -214,47 +223,38 @@ def _handle_multiple_selected_downloads(selected_links: List[str]):
             for i, link in enumerate(selected_links):
                 print(f"\n--- Downloading file {i+1}/{len(selected_links)} ---")
                 download_link(link)
-            return # Exit this sub-submenu after sequential downloads
+            return
         elif choice == "single_command":
             download_all_links(selected_links)
-            return # Exit this sub-submenu after single command download
+            return
         elif choice == "back" or choice is None:
-            return # Exit to the main download menu
+            return
 
 
 def _show_download_menu(links: List[str]):
     """Menu for downloading individual, multiple selected, or all links, persists until 'Back'."""
     while True:
-        # Prepare choices for checkbox. Value is the link itself.
         download_choices = [
             {"name": f"{_get_filename_from_url(link)}", "value": link} for link in links
         ]
 
-        # Use checkbox to allow multiple selections, but also include 'Download ALL' and 'Back'
-        # as separate non-checkbox options or handle them after the checkbox selection.
-        # For questionary, the checkbox returns a list of values, for other options,
-        # we need a separate select or a more complex checkbox structure.
-
-        # Simplified approach: Use checkbox for selection, then handle the result.
         print("\n--- Download Menu ---")
         selected_links_from_checkbox = questionary.checkbox(
             "Select files to download (press Space to select, Enter to confirm, Esc to cancel):",
             choices=download_choices,
-            # No "Download ALL" here, as user can select all with space.
-            # No "Back" here, as Esc will cancel the selection.
         ).ask()
 
-        if selected_links_from_checkbox is None: # User pressed Esc or cancelled
+        if selected_links_from_checkbox is None:
             print("Download selection cancelled.")
-            return # Go back to previous menu (_show_link_actions_menu)
+            return
 
-        if not selected_links_from_checkbox: # No files selected, but confirmed
+        if not selected_links_from_checkbox:
             print("No files selected for download. Returning to download menu.")
-            continue # Show download menu again
+            continue
 
         if len(selected_links_from_checkbox) == 1:
             download_link(selected_links_from_checkbox[0])
-        else: # Multiple files selected
+        else:
             _handle_multiple_selected_downloads(selected_links_from_checkbox)
         # After an action, the loop continues to show the download menu again
 
@@ -285,14 +285,19 @@ def _show_copy_menu(links: List[str]):
 def _show_link_actions_menu(links: List[str]):
     """Main menu for actions on resolved links (Play, Download, Copy), persists until 'Back'."""
     while True:
+        menu_choices = [
+            {"name": "Play", "value": "play_menu"},
+            {"name": "Download", "value": "download_menu"},
+            {"name": "Copy", "value": "copy_menu"},
+        ]
+        if config.get_enable_strm_options(): # Conditionally add STRM menu
+            menu_choices.append({"name": ".strm File Operations", "value": "strm_menu"})
+        
+        menu_choices.append({"name": "Back to Main Menu", "value": "back"})
+
         choice = questionary.select(
             "Choose an action for the resolved links:",
-            choices=[
-                {"name": "Play", "value": "play_menu"},
-                {"name": "Download", "value": "download_menu"},
-                {"name": "Copy", "value": "copy_menu"},
-                {"name": "Back to Main Menu", "value": "back"}
-            ]
+            choices=menu_choices
         ).ask()
 
         if choice == "play_menu":
@@ -301,6 +306,10 @@ def _show_link_actions_menu(links: List[str]):
             _show_download_menu(links)
         elif choice == "copy_menu":
             _show_copy_menu(links)
+        elif choice == "strm_menu": # Handle new STRM menu choice
+            strm_settings = config.get_strm_settings()
+            # Pass necessary download callbacks to strm_ui to avoid circular import issues
+            strm_ui._show_strm_menu(links, download_link, download_all_links)
         elif choice == "back" or choice is None:
             return
         
@@ -321,7 +330,6 @@ def _handle_resolved_links(final_direct_links: List[str]):
         if len(final_direct_links) == 1:
             download_link(final_direct_links[0])
         else:
-            # If default action is download and multiple links, auto-choose single command
             print("Default action 'download' for multiple links: Downloading all in a single command.")
             download_all_links(final_direct_links)
     else: # "ask" or invalid default_action
@@ -458,7 +466,7 @@ def handle_magnet_link(magnet_link: str):
                     print(f"\nWarning: Error unrestricting link {link}: {e}", file=sys.stderr)
                 except Exception as e:
                     print(f"\nWarning: Unexpected error unrestricting link {link}: {e}", file=sys.stderr)
-            sys.stdout.write("\r" + " " * 40 + "\r") # Clear progress line
+            sys.stdout.write("\r" + " " * 40 + "\r")
             sys.stdout.flush()
             print("Direct link fetching complete.")
             
