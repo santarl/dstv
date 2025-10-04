@@ -7,6 +7,7 @@ from . import config
 from .config import ConfigError
 from . import history_db
 from . import stremio_api
+from . import imdb_api # New import
 
 
 def handle_config_menu():
@@ -29,8 +30,8 @@ def handle_config_menu():
         config_choices.append(questionary.Separator())
         config_choices.append({"name": "Clear All History Entries", "value": "clear_history_action"})
         config_choices.append({"name": "Clear Stremio API Cache", "value": "clear_stremio_cache_action"})
-        # Add new clear IMDB API cache option
-        config_choices.append({"name": "Clear IMDB API Cache", "value": "clear_imdb_api_cache_action"}) # New option
+        config_choices.append({"name": "Clear IMDB API Cache", "value": "clear_imdb_api_cache_action"})
+
         config_choices.append({"name": "Back to Main Menu", "value": "back"})
 
         choice = questionary.select(
@@ -52,11 +53,9 @@ def handle_config_menu():
                 stremio_api.stremio_cache.clear()
             continue
 
-        if choice == "clear_imdb_api_cache_action": # Handle clear imdb cache
+        if choice == "clear_imdb_api_cache_action":
             if questionary.confirm("Are you sure you want to clear the IMDB API cache?").ask():
-                # We will create imdb_api module and its cache instance in the next commit
-                # For now, this is a placeholder. Will be corrected in next commit.
-                print("IMDB API cache clear functionality coming in next commit.", file=sys.stderr)
+                imdb_api.imdb_cache.clear() # Corrected call
             continue
 
         selected_item = choice
