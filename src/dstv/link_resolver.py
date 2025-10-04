@@ -10,7 +10,7 @@ from typing import List, Dict, Any, Optional, Tuple
 from . import config
 from .config import ConfigError
 from . import cli_utils
-from . import link_actions_ui
+from . import link_actions_ui # ENSURE THIS IS PRESENT AND CORRECT
 from . import history_db
 from . import rd_client
 from . import stremio_api
@@ -28,6 +28,7 @@ GENERAL_TEXT_QUERY_PATTERN = re.compile(r"^[a-zA-Z0-9\s.-]+$")
 def _handle_resolved_links(original_content: str, entry_type: str, final_direct_links: List[str]):
     """Handles the resolved direct links based on config or user interaction, and records history."""
     
+    # History is now recorded AFTER final_direct_links are known.
     history_db.history_db.add_entry(entry_type, original_content, final_direct_links)
 
     if not final_direct_links:
@@ -206,7 +207,7 @@ def _resolve_stremio_stream_to_direct_link(info_hash: str, file_idx: Optional[in
         return []
 
 
-def handle_stremio_search(imdb_id_raw: str, selected_imdb_id: Optional[str] = None, selected_season: Optional[int] = None, selected_episode: Optional[int] = None):
+def handle_stremio_search(imdb_id_for_history: str, selected_imdb_id: Optional[str] = None, selected_season: Optional[int] = None, selected_episode: Optional[int] = None):
     """
     Handles searching for streams via Torrentio for an IMDB ID,
     and presents them for unrestriction using interactive filtering.
@@ -216,9 +217,9 @@ def handle_stremio_search(imdb_id_raw: str, selected_imdb_id: Optional[str] = No
     episode = selected_episode
 
     if not imdb_id:
-        match = IMDB_SERIES_PATTERN.match(imdb_id_raw)
+        match = IMDB_SERIES_PATTERN.match(imdb_id_for_history)
         if not match:
-            print(f"Invalid IMDB ID format: {imdb_id_raw}. Expected ttXXXXXXX or ttXXXXXXX:S:E.", file=sys.stderr)
+            print(f"Invalid IMDB ID format: {imdb_id_for_history}. Expected ttXXXXXXX or ttXXXXXXX:S:E.", file=sys.stderr)
             return
         
         imdb_id = match.group(1)
@@ -243,7 +244,7 @@ def handle_stremio_search(imdb_id_raw: str, selected_imdb_id: Optional[str] = No
 
             if not streams:
                 print("No streams found for this IMDB ID on Torrentio.")
-                _handle_resolved_links(imdb_id_raw, "stremio", [])
+                _handle_resolved_links(imdb_id_for_history, "stremio", [])
                 return
 
             print(f"Found {len(streams)} streams. Use interactive filter to narrow down.")
@@ -274,7 +275,7 @@ def handle_stremio_search(imdb_id_raw: str, selected_imdb_id: Optional[str] = No
             )
 
             if selected_choice_value == "back_control" or selected_choice_value is None:
-                _handle_resolved_links(imdb_id_raw, "stremio", [])
+                _handle_resolved_links(imdb_id_for_history, "stremio", [])
                 return
             elif selected_choice_value == "force_fetch_stremio":
                 print("Forcing fresh fetch from Torrentio...", file=sys.stderr)
@@ -289,12 +290,12 @@ def handle_stremio_search(imdb_id_raw: str, selected_imdb_id: Optional[str] = No
                 
                 if not info_hash:
                     print("Error: Selected stream is missing 'infoHash'. Cannot unrestrict.", file=sys.stderr)
-                    _handle_resolved_links(imdb_id_raw, "stremio", [])
+                    _handle_resolved_links(imdb_id_for_history, "stremio", [])
                     return
                 
                 print(f"\nAttempting to resolve stream: {stream_title_for_history} (InfoHash: {info_hash[:10]}...)")
                 resolved_links = _resolve_stremio_stream_to_direct_link(info_hash, file_idx, expected_filename)
-                _handle_resolved_links(f"Stremio: {imdb_id_raw} -> {stream_title_for_history}", "stremio", resolved_links)
+                _handle_resolved_links(f"Stremio: {imdb_id_for_history} -> {stream_title_for_history}", "stremio", resolved_links)
                 return
             else:
                 print(f"Unexpected selection from filter: {selected_choice_value}", file=sys.stderr)
@@ -303,14 +304,14 @@ def handle_stremio_search(imdb_id_raw: str, selected_imdb_id: Optional[str] = No
 
     except stremio_api.StremioAPIError as e:
         print(f"\nError fetching Stremio streams: {e}", file=sys.stderr)
-        _handle_resolved_links(imdb_id_raw, "stremio", [])
+        _handle_resolved_links(imdb_id_for_history, "stremio", [])
     except ConfigError as e:
         print(f"\nConfiguration error: {e}", file=sys.stderr)
         print("Please ensure your API key is correctly set before using search.", file=sys.stderr)
-        _handle_resolved_links(imdb_id_raw, "stremio", [])
+        _handle_resolved_links(imdb_id_for_history, "stremio", [])
     except Exception as e:
         print(f"\nAn unexpected error occurred during Stremio search: {e}", file=sys.stderr)
-        _handle_resolved_links(imdb_id_raw, "stremio", [])
+        _handle_resolved_links(imdb_id_for_history, "stremio", [])
 
 
 def handle_magnet_link(magnet_link: str):
@@ -503,20 +504,11 @@ def handle_search():
             entry_type = "magnet"
         elif URL_PATTERN.match(user_input):
             entry_type = "url"
-        _handle_resolved_links(user_input, entry_type, [])
     except ConfigError as e:
         print(f"\nConfiguration error: {e}", file=sys.stderr)
         print("Please ensure your API key is correctly set before using search.", file=sys.stderr)
     except Exception as e:
         print(f"\nAn unexpected error occurred during search: {e}", file=sys.stderr)
-        entry_type = "search_term"
-        if IMDB_ID_PATTERN.match(user_input) or IMDB_SERIES_PATTERN.match(user_input):
-            entry_type = "stremio"
-        elif MAGNET_PATTERN.match(user_input):
-            entry_type = "magnet"
-        elif URL_PATTERN.match(user_input):
-            entry_type = "url"
-        _handle_resolved_links(user_input, entry_type, [])
 
 
 def handle_imdb_title_search(query: str):
@@ -582,14 +574,15 @@ def handle_imdb_title_search(query: str):
             print(f"\nSelected IMDB ID: {imdb_id} for '{primary_title}'.")
             if title_type == "tvSeries":
                 selected_imdb_id, selected_season, selected_episode = _get_stremio_search_params_from_imdb(imdb_id, title_type)
-                if selected_imdb_id is None: # User cancelled season/episode selection
+                if selected_imdb_id is None:
                     _handle_resolved_links(query, "search_term", [])
                     return
-            else: # movie or other types
+            else:
                 selected_imdb_id, selected_season, selected_episode = imdb_id, None, None
 
             print("Now searching Stremio for selected parameters...")
-            handle_stremio_search(f"IMDB API Search: {query} -> {primary_title}", selected_imdb_id=selected_imdb_id, selected_season=selected_season, selected_episode=selected_episode)
+            _handle_resolved_links(f"IMDB API Search: {query} -> {primary_title}", "search_term", [])
+            handle_stremio_search(f"Stremio: {selected_imdb_id}" + (f":{selected_season}" if selected_season is not None else "") + (f":{selected_episode}" if selected_episode is not None else ""), selected_imdb_id=selected_imdb_id, selected_season=selected_season, selected_episode=selected_episode)
             return
 
 
@@ -613,7 +606,6 @@ def _get_stremio_search_params_from_imdb(imdb_id: str, title_type: str) -> Tuple
     # Interactive Season Selection
     while True:
         seasons_response = imdb_api.get_title_seasons(imdb_id, force_fetch=False)
-        # CORRECTED PARSING: Access the "seasons" key from the response_data
         seasons = seasons_response.get("seasons", []) if isinstance(seasons_response, dict) else []
         
         if not seasons:
@@ -623,8 +615,8 @@ def _get_stremio_search_params_from_imdb(imdb_id: str, title_type: str) -> Tuple
             return None, None, None # Cancel entire flow
 
         def season_display_func(season_item: Dict[str, Any]) -> str:
-            season_num = season_item.get("season", "N/A") # Corrected key is "season"
-            episode_count = season_item.get("episodeCount", 0) # Corrected key is "episodeCount"
+            season_num = season_item.get("season", "N/A")
+            episode_count = season_item.get("episodeCount", 0)
             return f"Season {season_num} ({episode_count} episodes)"
 
         season_special_controls = [
@@ -636,10 +628,10 @@ def _get_stremio_search_params_from_imdb(imdb_id: str, title_type: str) -> Tuple
             seasons,
             season_display_func,
             f"Select a season for '{imdb_id}' or an action:",
-            "imdb_api_results_per_page", # Using this for pagination limit
+            "imdb_api_results_per_page",
             "seasons",
             additional_controls=season_special_controls,
-            item_value_extractor=lambda s: int(s.get("season")) if s.get("season") is not None else None # Corrected key and type conversion
+            item_value_extractor=lambda s: int(s.get("season")) if s.get("season") is not None else None
         )
 
         if selected_season_choice_value == "back_control" or selected_season_choice_value is None:
@@ -659,7 +651,6 @@ def _get_stremio_search_params_from_imdb(imdb_id: str, title_type: str) -> Tuple
         # Interactive Episode Selection
         while True:
             episodes_response = imdb_api.get_season_episodes(imdb_id, selected_season_number, force_fetch=False)
-            # CORRECTED PARSING: Access the "episodes" key from the response_data
             episodes = episodes_response.get("episodes", []) if isinstance(episodes_response, dict) else []
             
             if not episodes:

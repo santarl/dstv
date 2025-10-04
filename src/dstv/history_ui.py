@@ -1,14 +1,14 @@
 # src/dstv/history_ui.py
 import questionary
 import datetime
+import re
 import sys
-import re # Added for IMDB ID extraction
 from typing import List
 
 from . import history_db
+from . import link_actions_ui
 from . import link_resolver
 from . import cli_utils
-from . import link_actions_ui
 
 def handle_history_menu():
     """Interactive menu for viewing and managing history entries."""
@@ -100,15 +100,24 @@ def _handle_selected_history_entry(entry: history_db.HistoryEntry, index: int):
                 link_resolver.handle_magnet_link(entry.content)
             elif entry.entry_type == "url":
                 link_resolver.handle_url_link(entry.content)
-            elif entry.entry_type == "stremio": # Handle Stremio re-resolve specifically
-                # Extract the original IMDB ID from the content string
-                # e.g., "Stremio: tt7660850:4:6 -> Succession S04E06..."
+            elif entry.entry_type == "stremio":
+                # For Stremio, content is "Stremio: ttXXXX -> title". We need the ttXXXX part.
                 imdb_match = re.search(r"Stremio: (tt\d{7,8}(?::\d+)?(?::\d+)?)", entry.content)
                 if imdb_match:
-                    original_imdb_id = imdb_match.group(1)
-                    link_resolver.handle_stremio_search(original_imdb_id)
+                    original_imdb_id_for_search = imdb_match.group(1)
+                    # Re-call handle_stremio_search with original IMDB ID to restart full flow
+                    link_resolver.handle_stremio_search(original_imdb_id_for_search)
                 else:
-                    print(f"Could not extract original IMDB ID from history entry: {entry.content}", file=sys.stderr)
+                    print(f"Could not extract IMDB ID from Stremio history entry: {entry.content}", file=sys.stderr)
+            elif entry.entry_type == "search_term":
+                # For search_term, content is "IMDB API Search: query -> title". We need the query part.
+                query_match = re.search(r"IMDB API Search: (.*?) ->", entry.content)
+                if query_match:
+                    original_query = query_match.group(1).strip()
+                    # Re-call handle_imdb_title_search with original query to restart full flow
+                    link_resolver.handle_imdb_title_search(original_query)
+                else:
+                    print(f"Could not extract search query from IMDB API history entry: {entry.content}", file=sys.stderr)
             
             print("Re-resolution attempt complete. Check output above.")
             return
