@@ -4,9 +4,9 @@ import datetime
 from typing import List
 
 from . import history_db
+from . import link_actions_ui
 from . import link_resolver
 from . import cli_utils
-from . import link_actions_ui
 
 def handle_history_menu():
     """Interactive menu for viewing and managing history entries."""
@@ -42,15 +42,14 @@ def handle_history_menu():
         ).ask()
 
         if choice == "back" or choice is None:
-            return # Exit history menu
+            return
         
         if choice == "clear_all":
             if questionary.confirm("Are you sure you want to clear ALL history entries? This cannot be undone.").ask():
                 history_db.history_db.clear_history()
                 print("All history entries cleared.")
-            continue # Re-show history menu
+            continue
 
-        # User selected a specific history entry by index
         selected_entry_index = choice
         if 0 <= selected_entry_index < len(entries):
             entry = entries[selected_entry_index]
@@ -63,14 +62,13 @@ def _handle_selected_history_entry(entry: history_db.HistoryEntry, index: int):
     while True:
         print(f"\n--- History Entry Details (Selected {index+1} of {len(history_db.history_db.get_all_entries())}) ---")
         print(f"Type: {entry.entry_type.upper()}")
-        print(f"Content: {entry.content}")
-        print(f"Resolved Links ({len(entry.resolved_links)}):")
-        for i, link in enumerate(entry.resolved_links):
-            print(f"  {i+1}. {cli_utils._get_filename_from_url(link)} ({link})")
+        print(f"Original Content: {entry.content}")
         timestamp_str = datetime.datetime.fromtimestamp(entry.timestamp).strftime("%Y-%m-%d %H:%M:%S")
         print(f"Recorded: {timestamp_str}")
+        print(f"Resolved Link Count: {len(entry.resolved_links)}") # Display count instead of actual links
 
         entry_actions = [
+            {"name": "View Resolved Links", "value": "view_resolved"}, # New option
             {"name": "Re-resolve (re-process this entry)", "value": "re_resolve"},
             {"name": "Perform actions on resolved links", "value": "actions"},
             {"name": "Delete this entry", "value": "delete"},
@@ -83,9 +81,19 @@ def _handle_selected_history_entry(entry: history_db.HistoryEntry, index: int):
         ).ask()
 
         if action_choice == "back" or action_choice is None:
-            return # Back to main history menu
+            return
         
-        if action_choice == "re_resolve":
+        if action_choice == "view_resolved": # Handle new view option
+            if entry.resolved_links:
+                print("\n--- Resolved Links ---")
+                for i, link in enumerate(entry.resolved_links):
+                    print(f"  {i+1}. {cli_utils._get_filename_from_url(link)} ({link})")
+                print("--------------------")
+                # No return, stay in the entry details menu
+            else:
+                print("No resolved links available for this entry.")
+            
+        elif action_choice == "re_resolve":
             print(f"Re-resolving: {entry.content}")
             if entry.entry_type == "magnet":
                 link_resolver.handle_magnet_link(entry.content)
@@ -95,7 +103,6 @@ def _handle_selected_history_entry(entry: history_db.HistoryEntry, index: int):
             return # After re-resolve, go back to main history menu
         elif action_choice == "actions":
             if entry.resolved_links:
-                # Use link_actions_ui to show the standard play/download/copy menu
                 link_actions_ui.show_link_actions_menu(entry.resolved_links)
             else:
                 print("No resolved links available for this entry to perform actions on.")
@@ -103,5 +110,4 @@ def _handle_selected_history_entry(entry: history_db.HistoryEntry, index: int):
             if questionary.confirm("Are you sure you want to delete this history entry?").ask():
                 history_db.history_db.delete_entry(index)
                 print("Entry deleted.")
-                return # Exit to main history menu after deletion
-        # Loop continues until 'back' is chosen or entry is deleted
+                return
