@@ -267,12 +267,11 @@ def handle_stremio_search(imdb_id_for_history: str, selected_imdb_id: Optional[s
                 {"name": "Force Fetch (Bypass Cache)", "value": "force_fetch_stremio"},
             ]
 
-            # If configurable filter is enabled, add the filter option
-            if config.get_enable_stremio_cached_filter(): # Conditional display
+            if config.get_enable_stremio_cached_filter():
                 special_controls.append({"name": "Filter by Real-Debrid Cached Status", "value": "filter_rd_cached"})
 
 
-            selected_choice_value = cli_utils._filter_and_select_items(
+            selected_choice_value, current_filtered_streams = cli_utils._filter_and_select_items( # Capture filtered list
                 streams,
                 stream_display_func,
                 "Select a stream:",
@@ -289,28 +288,25 @@ def handle_stremio_search(imdb_id_for_history: str, selected_imdb_id: Optional[s
                 print("Forcing fresh fetch from Torrentio...", file=sys.stderr)
                 streams = stremio_api.get_stremio_streams(media_type, imdb_id, season, episode, force_fetch=True)
                 continue
-            elif selected_choice_value == "filter_rd_cached": # Handle new filter option
-                # Implement iterative/batch cached filtering here
+            elif selected_choice_value == "filter_rd_cached":
                 print(f"Checking Real-Debrid cache status for streams...", file=sys.stderr)
                 cached_streams_found = []
-                # Filter only streams that have an infoHash
-                streams_with_hashes = [s for s in streams if s.get("infoHash")]
-                info_hashes_to_check = [s.get("infoHash") for s in streams_with_hashes]
+                # Use the current_filtered_streams for the cache check
+                streams_to_check = [s for s in current_filtered_streams if s.get("infoHash")]
                 delay_seconds = config.get_stremio_cached_filter_delay_seconds()
                 
                 try:
-                    total_hashes = len(info_hashes_to_check)
-                    for i, info_hash in enumerate(info_hashes_to_check):
+                    total_hashes = len(streams_to_check)
+                    for i, stream_item in enumerate(streams_to_check):
+                        info_hash = stream_item.get("infoHash")
+                        if not info_hash:
+                            continue
+
                         sys.stderr.write(f"\r  Checking {i+1}/{total_hashes} ({total_hashes - (i+1)} left) - Found {len(cached_streams_found)} cached...")
                         sys.stderr.flush()
 
-                        # Check cache status one by one with delay
                         if rd_client.check_cached_magnet_status_one_by_one(info_hash, delay_seconds):
-                            # Find the original stream object
-                            for stream_item in streams_with_hashes: # Search in streams_with_hashes
-                                if stream_item.get("infoHash") == info_hash:
-                                    cached_streams_found.append(stream_item)
-                                    break
+                            cached_streams_found.append(stream_item)
                         
                 except KeyboardInterrupt:
                     print("\nCache check interrupted by user.", file=sys.stderr)
@@ -318,21 +314,20 @@ def handle_stremio_search(imdb_id_for_history: str, selected_imdb_id: Optional[s
                         print(f"{len(cached_streams_found)} cached streams found so far.", file=sys.stderr)
                     else:
                         print("No cached streams found before interruption.", file=sys.stderr)
-                    # Proceed to display what was found so far
                 finally:
-                    sys.stderr.write("\r" + " " * 80 + "\r") # Clear progress line
+                    sys.stderr.write("\r" + " " * 80 + "\r")
                     sys.stderr.flush()
                 
                 if not cached_streams_found:
                     print("No Real-Debrid cached streams found matching your criteria after check.", file=sys.stderr)
                     if questionary.confirm("No cached streams found. Do you want to see all streams again?").ask():
-                        continue # Re-display all streams
+                        continue # Re-display all streams (unfiltered from this level)
                     else:
                         _handle_resolved_links(imdb_id_for_history, "stremio", [])
                         return
-                
+
                 print(f"Displaying {len(cached_streams_found)} cached streams.", file=sys.stderr)
-                selected_from_cached = cli_utils._filter_and_select_items(
+                selected_from_cached, _ = cli_utils._filter_and_select_items( # Call utility on cached list
                     cached_streams_found,
                     stream_display_func,
                     "Select a CACHED stream:",
@@ -341,14 +336,13 @@ def handle_stremio_search(imdb_id_for_history: str, selected_imdb_id: Optional[s
                     additional_controls=special_controls # Pass original controls for further actions
                 )
                 
-                # Handle return from the recursive call
                 if selected_from_cached == "back_control" or selected_from_cached is None:
-                    continue # Go back to the original (unfiltered) stream list menu
+                    continue # Go back to the original (unfiltered) stream list menu (of this level)
                 elif selected_from_cached == "force_fetch_stremio":
                     print("Forcing fresh fetch from Torrentio...", file=sys.stderr)
                     streams = stremio_api.get_stremio_streams(media_type, imdb_id, season, episode, force_fetch=True)
                     continue
-                elif isinstance(selected_from_cached, dict): # A stream was selected from the cached list
+                elif isinstance(selected_from_cached, dict):
                     selected_stream = selected_from_cached
                     info_hash = selected_stream.get("infoHash")
                     file_idx = selected_stream.get("fileIdx")
@@ -450,7 +444,7 @@ def handle_magnet_link(magnet_link: str):
             {"name": "Back", "value": "back_torrent_file_selection"}
         ]
 
-        selected_file_value = cli_utils._filter_and_select_items(
+        selected_file_value, _ = cli_utils._filter_and_select_items( # Capture returned list
             files,
             torrent_file_display_func,
             "Select a file to download:",
@@ -623,7 +617,7 @@ def handle_imdb_title_search(query: str):
             {"name": "Force Fetch (Bypass Cache)", "value": "force_fetch_imdb"},
         ]
 
-        selected_choice_value = cli_utils._filter_and_select_items(
+        selected_choice_value, _ = cli_utils._filter_and_select_items( # Capture returned list
             titles,
             title_display_func,
             "Select a title:",
@@ -704,7 +698,7 @@ def _get_stremio_search_params_from_imdb(imdb_id: str, title_type: str) -> Tuple
             {"name": "Search ALL Seasons (no specific season/episode)", "value": "all_seasons_stremio_search"},
         ]
 
-        selected_season_choice_value = cli_utils._filter_and_select_items(
+        selected_season_choice_value, _ = cli_utils._filter_and_select_items( # Capture returned list
             seasons,
             season_display_func,
             f"Select a season for '{imdb_id}' or an action:",
@@ -749,7 +743,7 @@ def _get_stremio_search_params_from_imdb(imdb_id: str, title_type: str) -> Tuple
                 {"name": "Search ALL Episodes in this Season", "value": "all_episodes_stremio_search"},
             ]
 
-            selected_episode_choice_value = cli_utils._filter_and_select_items(
+            selected_episode_choice_value, _ = cli_utils._filter_and_select_items( # Capture returned list
                 episodes,
                 episode_display_func,
                 f"Select an episode for S{selected_season_number} or an action:",

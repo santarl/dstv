@@ -4,7 +4,7 @@ import json
 import subprocess
 import os
 import sys
-import time # For delays in one-by-one check
+import time
 from typing import Any, Dict, List, Optional, Union
 from datetime import date
 from .config import get_rd_api_key, ConfigError
@@ -30,7 +30,7 @@ def _check_jq_available() -> bool:
                 break
     return _JQ_AVAILABLE
 
-def set_verbose_mode(enable: bool):
+def set_verbose_mode(enable: bool): # <-- THIS FUNCTION IS RESTORED
     """Sets the global verbose mode flag."""
     global _VERBOSE_MODE
     _VERBOSE_MODE = enable
@@ -121,7 +121,7 @@ def _make_request(
     except requests.exceptions.RequestException as req_err:
         raise DebridAPIError(f"An unexpected request error occurred: {req_err}") from req_err
 
-def check_magnets_instant_availability(info_hashes: List[str]) -> Dict[str, Any]: # Re-added and corrected
+def check_magnets_instant_availability(info_hashes: List[str]) -> Dict[str, Any]:
     """
     Checks instant availability for a list of magnet info hashes.
     API Docs: https://api.real-debrid.com/rest/1.0/torrents/instantAvailability
@@ -131,12 +131,6 @@ def check_magnets_instant_availability(info_hashes: List[str]) -> Dict[str, Any]
     if not info_hashes:
         return {}
 
-    # The endpoint structure is indeed `/torrents/instantAvailability/{hash1}/{hash2}/...`
-    # and returns a JSON dict mapping each hash to its availability.
-    # Max hashes per request isn't explicitly documented but often around 100.
-    # We'll rely on the caller to manage batching if needed, or requests to handle URL length.
-
-    # URL-encode each hash to be safe, then join.
     encoded_hashes = [requests.utils.quote(h) for h in info_hashes]
     hashes_string = "/".join(encoded_hashes)
     endpoint = f"/torrents/instantAvailability/{hashes_string}"
@@ -168,33 +162,6 @@ def check_cached_magnet_status_one_by_one(info_hash: str, delay_seconds: float) 
         torrent_info = get_torrent_info(torrent_id)
         is_cached = False
         if torrent_info:
-            # If status is "downloaded" and it happened very quickly, it implies cached.
-            # Or, if 'links' are immediately available, it's cached.
-            # For simplicity, we check if 'links' are present right after adding.
-            # A more robust check might involve parsing 'status'
-            if torrent_info.get("status") == "downloaded" and torrent_info.get("links"):
-                is_cached = True
-            # Sometimes status is 'waiting_files_selection' even if cached, if multiple files.
-            # But if 'links' exist immediately, it's cached.
-            # The API response for instantAvailability usually includes the files that are cached.
-            # For now, let's simplify and rely on 'downloaded' status + links.
-            # Or, more directly, RD's addMagnet response itself can sometimes indicate
-            # if it's immediately "instant". But that's not explicitly in the addMagnet response structure.
-            # So we have to check torrent_info.
-            
-            # Torrentio/RD behavior: If it's cached, you'll see a quick "downloaded" status
-            # or links immediately available in torrent_info.
-            # A more precise check for "instant availability" (per what Real-Debrid does internally)
-            # is if the `files` within the torrent_info are marked as `instant`.
-            
-            # Let's consider a file cached if its info is there and a reasonable time has passed.
-            # A more direct cached check from torrent_info is if any of its files
-            # (matching expected fileIdx) have direct links.
-            
-            # The simpler truth for `instantAvailability` endpoint is that if the hash is present in its response
-            # and has `cached: 1`, then it's cached.
-            # Since this function is one-by-one, it's about if the specific torrent `torrent_id` is cached.
-            # The _make_request for torrent_info would indicate 'downloaded' status.
             if torrent_info.get("status") == "downloaded" and torrent_info.get("links"):
                 is_cached = True
         
@@ -208,17 +175,6 @@ def check_cached_magnet_status_one_by_one(info_hash: str, delay_seconds: float) 
     except Exception as e:
         print(f"Warning: Unexpected error checking cache for {info_hash}: {e}", file=sys.stderr)
         return False
-
-# ... (rest of the rd_client methods) ...
-def disable_access_token() -> None:
-    api_key = get_rd_api_key()
-    return _make_request("GET", "/disable_access_token", api_key=api_key)
-
-def get_server_time() -> str:
-    return _make_request("GET", "/time", auth_required=False)
-
-def get_server_time_iso() -> str:
-    return _make_request("GET", "/time/iso", auth_required=False)
 
 def get_user_info() -> Dict[str, Any]:
     api_key = get_rd_api_key()
