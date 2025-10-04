@@ -8,7 +8,8 @@ CONFIG_FILE_NAME = "dstv.toml"
 CONFIG_DIR_NAME = "dstv"
 HISTORY_FILE_NAME = "history.jsonl"
 STREMIO_CACHE_FILE_NAME = "stremio_cache.jsonl"
-IMDB_API_CACHE_FILE_NAME = "imdb_api_cache.jsonl" # New: IMDB API cache file name
+IMDB_API_CACHE_FILE_NAME = "imdb_api_cache.jsonl"
+# Removed: IMDB_SEASONS_CACHE_FILE_NAME and IMDB_EPISODES_CACHE_FILE_NAME
 
 class ConfigError(Exception):
     """Custom exception for configuration related errors."""
@@ -19,6 +20,14 @@ def get_config_path() -> Path:
     Determines the path to the main configuration file, consistently using ~/.config.
     """
     return Path.home() / ".config" / CONFIG_DIR_NAME / CONFIG_FILE_NAME
+
+def get_cache_dir_path() -> Path: # New function for cache subdirectory
+    """
+    Determines the path to the general cache directory within the config directory.
+    """
+    cache_dir = Path.home() / ".config" / CONFIG_DIR_NAME / "cache"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    return cache_dir
 
 def get_history_file_path() -> Path:
     """
@@ -32,17 +41,15 @@ def get_stremio_cache_file_path() -> Path:
     """
     Determines the path to the Stremio cache file.
     """
-    config_dir = Path.home() / ".config" / CONFIG_DIR_NAME
-    config_dir.mkdir(parents=True, exist_ok=True)
-    return config_dir / STREMIO_CACHE_FILE_NAME
+    return get_cache_dir_path() / STREMIO_CACHE_FILE_NAME # Use new cache dir
 
-def get_imdb_api_cache_file_path() -> Path: # New function
+def get_imdb_api_cache_file_path() -> Path:
     """
-    Determines the path to the IMDB API cache file.
+    Determines the path to the IMDB API cache file (for titles search).
     """
-    config_dir = Path.home() / ".config" / CONFIG_DIR_NAME
-    config_dir.mkdir(parents=True, exist_ok=True)
-    return config_dir / IMDB_API_CACHE_FILE_NAME
+    return get_cache_dir_path() / IMDB_API_CACHE_FILE_NAME # Use new cache dir
+
+# Removed: get_imdb_seasons_cache_file_path and get_imdb_episodes_cache_file_path
 
 
 def _ensure_config_file_exists() -> Tuple[Path, Path]:
@@ -89,10 +96,12 @@ def _ensure_config_file_exists() -> Tuple[Path, Path]:
                 "results_per_page": 25,
                 "stremio_cache_ttl_seconds": 3600
             },
-            "imdb_api": { # New section for imdbapi.dev integration
+            "imdb_api": {
                 "base_url": "https://api.imdbapi.dev",
-                "results_per_page": 10, # Number of IMDB search results to display per page
-                "imdb_cache_ttl_seconds": 86400 # Cache TTL (24 hours)
+                "results_per_page": 10,
+                "imdb_search_cache_ttl_seconds": 86400, # Renamed for clarity
+                "imdb_seasons_cache_ttl_seconds": 2592000,
+                "imdb_episodes_cache_ttl_seconds": 86400
             }
         }
         with open(config_path, "w", encoding="utf-8") as f:
@@ -123,7 +132,7 @@ def load_config() -> Dict[str, Any]:
     if "downloader" not in config_data: config_data["downloader"] = {}
     if "strm" not in config_data: config_data["strm"] = {}
     if "stremio" not in config_data: config_data["stremio"] = {}
-    if "imdb_api" not in config_data: config_data["imdb_api"] = {} # New imdb_api section
+    if "imdb_api" not in config_data: config_data["imdb_api"] = {}
 
     # Add default values for new settings if they are missing
     if "api_key" not in config_data["rd"]:
@@ -146,9 +155,9 @@ def load_config() -> Dict[str, Any]:
     if "default" not in config_data["downloader"]:
         config_data["downloader"]["default"] = "aria2c"
     if "aria2c_path" not in config_data["downloader"]:
-        config_data["downloader"]["aria2c_path"] = "aria2c"
+        config_data["aria2c_path"] = "aria2c"
     if "aria2c_args" not in config_data["downloader"]:
-        config_data["downloader"]["aria2c_args"] = "-x 16 -s 16 -k 1M"
+        config_data["aria2c_args"] = "-x 16 -s 16 -k 1M"
     if "curl_path" not in config_data["downloader"]:
         config_data["downloader"]["curl_path"] = "curl"
     if "curl_args" not in config_data["downloader"]:
@@ -166,12 +175,16 @@ def load_config() -> Dict[str, Any]:
     if "stremio_cache_ttl_seconds" not in config_data["stremio"]:
         config_data["stremio"]["stremio_cache_ttl_seconds"] = 3600
     
-    if "base_url" not in config_data["imdb_api"]: # New imdb_api settings
+    if "base_url" not in config_data["imdb_api"]:
         config_data["imdb_api"]["base_url"] = "https://api.imdbapi.dev"
     if "results_per_page" not in config_data["imdb_api"]:
         config_data["imdb_api"]["results_per_page"] = 10
-    if "imdb_cache_ttl_seconds" not in config_data["imdb_api"]:
-        config_data["imdb_api"]["imdb_cache_ttl_seconds"] = 86400
+    if "imdb_search_cache_ttl_seconds" not in config_data["imdb_api"]: # Updated key name
+        config_data["imdb_api"]["imdb_search_cache_ttl_seconds"] = 86400
+    if "imdb_seasons_cache_ttl_seconds" not in config_data["imdb_api"]:
+        config_data["imdb_api"]["imdb_seasons_cache_ttl_seconds"] = 2592000
+    if "imdb_episodes_cache_ttl_seconds" not in config_data["imdb_api"]:
+        config_data["imdb_api"]["imdb_episodes_cache_ttl_seconds"] = 86400
 
 
     return config_data
@@ -243,17 +256,25 @@ def get_stremio_cache_ttl_seconds() -> int:
     """Retrieves the Stremio API cache TTL in seconds."""
     return load_config().get("stremio", {}).get("stremio_cache_ttl_seconds", 3600)
 
-def get_imdb_api_base_url() -> str: # New getter
+def get_imdb_api_base_url() -> str:
     """Retrieves the IMDB API base URL."""
     return load_config().get("imdb_api", {}).get("base_url", "https://api.imdbapi.dev")
 
-def get_imdb_api_results_per_page() -> int: # New getter
+def get_imdb_api_results_per_page() -> int:
     """Retrieves the number of IMDB API search results to display per page."""
     return load_config().get("imdb_api", {}).get("results_per_page", 10)
 
-def get_imdb_api_cache_ttl_seconds() -> int: # New getter
-    """Retrieves the IMDB API cache TTL in seconds."""
-    return load_config().get("imdb_api", {}).get("imdb_cache_ttl_seconds", 86400)
+def get_imdb_search_cache_ttl_seconds() -> int: # Renamed getter
+    """Retrieves the IMDB API cache TTL for title searches in seconds."""
+    return load_config().get("imdb_api", {}).get("imdb_search_cache_ttl_seconds", 86400)
+
+def get_imdb_seasons_cache_ttl_seconds() -> int:
+    """Retrieves the IMDB API cache TTL for seasons in seconds."""
+    return load_config().get("imdb_api", {}).get("imdb_seasons_cache_ttl_seconds", 2592000)
+
+def get_imdb_episodes_cache_ttl_seconds() -> int:
+    """Retrieves the IMDB API cache TTL for episodes in seconds."""
+    return load_config().get("imdb_api", {}).get("imdb_episodes_cache_ttl_seconds", 86400)
 
 
 def get_player_settings() -> Dict[str, str]:
@@ -324,10 +345,11 @@ def get_configurable_items() -> List[Dict[str, Any]]:
         {"section": "stremio", "key": "results_per_page", "description": "Stremio Results Per Page", "type": "text", "current": current_config.get("stremio", {}).get("results_per_page"), "value_type": "int"},
         {"section": "stremio", "key": "stremio_cache_ttl_seconds", "description": "Stremio Cache TTL (seconds)", "type": "text", "current": current_config.get("stremio", {}).get("stremio_cache_ttl_seconds"), "value_type": "int"},
 
-        # IMDB API settings
         {"section": "imdb_api", "key": "base_url", "description": "IMDB API Base URL", "type": "text", "current": current_config.get("imdb_api", {}).get("base_url")},
         {"section": "imdb_api", "key": "results_per_page", "description": "IMDB Search Results Per Page", "type": "text", "current": current_config.get("imdb_api", {}).get("results_per_page"), "value_type": "int"},
-        {"section": "imdb_api", "key": "imdb_cache_ttl_seconds", "description": "IMDB Cache TTL (seconds)", "type": "text", "current": current_config.get("imdb_api", {}).get("imdb_cache_ttl_seconds"), "value_type": "int"},
+        {"section": "imdb_api", "key": "imdb_search_cache_ttl_seconds", "description": "IMDB Search Cache TTL (seconds)", "type": "text", "current": current_config.get("imdb_api", {}).get("imdb_search_cache_ttl_seconds"), "value_type": "int"},
+        {"section": "imdb_api", "key": "imdb_seasons_cache_ttl_seconds", "description": "IMDB Seasons Cache TTL (seconds)", "type": "text", "current": current_config.get("imdb_api", {}).get("imdb_seasons_cache_ttl_seconds"), "value_type": "int"},
+        {"section": "imdb_api", "key": "imdb_episodes_cache_ttl_seconds", "description": "IMDB Episodes Cache TTL (seconds)", "type": "text", "current": current_config.get("imdb_api", {}).get("imdb_episodes_cache_ttl_seconds"), "value_type": "int"},
 
         {"section": "rd", "key": "api_key", "description": "Real-Debrid API Key", "type": "password", "current": "(set)" if current_config.get("rd", {}).get("api_key") and current_config.get("rd", {}).get("api_key") != "YOUR_RD_API_KEY_HERE" else "(not set)"},
     ]
@@ -349,7 +371,9 @@ if __name__ == "__main__":
         print(f"Stremio Cache TTL: {get_stremio_cache_ttl_seconds()}")
         print(f"IMDB API URL: {get_imdb_api_base_url()}")
         print(f"IMDB Results Per Page: {get_imdb_api_results_per_page()}")
-        print(f"IMDB Cache TTL: {get_imdb_api_cache_ttl_seconds()}")
+        print(f"IMDB Search Cache TTL: {get_imdb_search_cache_ttl_seconds()}")
+        print(f"IMDB Seasons Cache TTL: {get_imdb_seasons_cache_ttl_seconds()}")
+        print(f"IMDB Episodes Cache TTL: {get_imdb_episodes_cache_ttl_seconds()}")
 
         player_settings = get_player_settings()
         print(f"Player: {player_settings['default']}, Path: {player_settings['path']}, Args: '{player_settings['args']}'")

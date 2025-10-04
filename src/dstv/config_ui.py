@@ -7,7 +7,7 @@ from . import config
 from .config import ConfigError
 from . import history_db
 from . import stremio_api
-from . import imdb_api # New import
+from . import imdb_api
 
 
 def handle_config_menu():
@@ -30,8 +30,9 @@ def handle_config_menu():
         config_choices.append(questionary.Separator())
         config_choices.append({"name": "Clear All History Entries", "value": "clear_history_action"})
         config_choices.append({"name": "Clear Stremio API Cache", "value": "clear_stremio_cache_action"})
-        config_choices.append({"name": "Clear IMDB API Cache", "value": "clear_imdb_api_cache_action"})
-
+        config_choices.append({"name": "Clear IMDB Search Cache", "value": "clear_imdb_search_cache_action"})
+        config_choices.append({"name": "Clear IMDB Seasons Cache", "value": "clear_imdb_seasons_cache_action"})
+        config_choices.append({"name": "Clear IMDB Episodes Cache", "value": "clear_imdb_episodes_cache_action"})
         config_choices.append({"name": "Back to Main Menu", "value": "back"})
 
         choice = questionary.select(
@@ -53,9 +54,19 @@ def handle_config_menu():
                 stremio_api.stremio_cache.clear()
             continue
 
-        if choice == "clear_imdb_api_cache_action":
-            if questionary.confirm("Are you sure you want to clear the IMDB API cache?").ask():
-                imdb_api.imdb_cache.clear() # Corrected call
+        if choice == "clear_imdb_search_cache_action":
+            if questionary.confirm("Are you sure you want to clear the IMDB API search cache?").ask():
+                imdb_api.imdb_search_cache.clear()
+            continue
+        
+        if choice == "clear_imdb_seasons_cache_action":
+            if questionary.confirm("Are you sure you want to clear the IMDB API seasons cache?").ask():
+                imdb_api.imdb_seasons_cache.clear_all() # Corrected call
+            continue
+
+        if choice == "clear_imdb_episodes_cache_action":
+            if questionary.confirm("Are you sure you want to clear the IMDB API episodes cache?").ask():
+                imdb_api.imdb_episodes_cache.clear_all() # Corrected call
             continue
 
         selected_item = choice
@@ -96,7 +107,7 @@ def handle_config_menu():
                 if selected_item.get('value_type') == 'int':
                     try:
                         new_value = int(new_value_raw)
-                        if new_value < 1 and selected_item['key'] in ['results_per_page', 'stremio_cache_ttl_seconds', 'imdb_cache_ttl_seconds']:
+                        if new_value < 1 and selected_item['key'] in ['results_per_page', 'stremio_cache_ttl_seconds', 'imdb_search_cache_ttl_seconds', 'imdb_seasons_cache_ttl_seconds', 'imdb_episodes_cache_ttl_seconds']:
                             print("Value must be a positive integer. Not saving.", file=sys.stderr)
                             continue
                         if new_value < 0:

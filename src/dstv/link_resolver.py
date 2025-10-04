@@ -5,7 +5,7 @@ import questionary
 import sys
 import json
 import os
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any, Optional, Tuple
 
 from . import config
 from .config import ConfigError
@@ -206,29 +206,33 @@ def _resolve_stremio_stream_to_direct_link(info_hash: str, file_idx: Optional[in
         return []
 
 
-def handle_stremio_search(imdb_id_raw: str):
+def handle_stremio_search(imdb_id_raw: str, selected_imdb_id: Optional[str] = None, selected_season: Optional[int] = None, selected_episode: Optional[int] = None):
     """
     Handles searching for streams via Torrentio for an IMDB ID,
     and presents them for unrestriction using interactive filtering.
     """
-    match = IMDB_SERIES_PATTERN.match(imdb_id_raw)
-    if not match:
-        print(f"Invalid IMDB ID format: {imdb_id_raw}. Expected ttXXXXXXX or ttXXXXXXX:S:E.", file=sys.stderr)
-        return
-    
-    imdb_id = match.group(1)
-    season_str = match.group(2)
-    episode_str = match.group(3)
+    imdb_id = selected_imdb_id
+    season = selected_season
+    episode = selected_episode
+
+    if not imdb_id:
+        match = IMDB_SERIES_PATTERN.match(imdb_id_raw)
+        if not match:
+            print(f"Invalid IMDB ID format: {imdb_id_raw}. Expected ttXXXXXXX or ttXXXXXXX:S:E.", file=sys.stderr)
+            return
+        
+        imdb_id = match.group(1)
+        season_str = match.group(2)
+        episode_str = match.group(3)
+
+        if season_str:
+            season = int(season_str)
+            if episode_str:
+                episode = int(episode_str)
 
     media_type = "movie"
-    season = None
-    episode = None
-
-    if season_str:
+    if season is not None or episode is not None:
         media_type = "series"
-        season = int(season_str)
-        if episode_str:
-            episode = int(episode_str)
 
     print(f"\n--- Searching Stremio/Torrentio for IMDB ID: {imdb_id} (Type: {media_type}"
           + (f", S:{season}" if season is not None else "")
@@ -257,7 +261,6 @@ def handle_stremio_search(imdb_id_raw: str):
             
             special_controls = [
                 {"name": "Force Fetch (Bypass Cache)", "value": "force_fetch_stremio"},
-                # "Back to Search Input" is handled by _filter_and_select_items's own "Back"
             ]
 
             selected_choice_value = cli_utils._filter_and_select_items(
@@ -352,35 +355,31 @@ def handle_magnet_link(magnet_link: str):
             _handle_resolved_links(magnet_link, "magnet", [])
             return
 
-        # Note: handle_magnet_link uses questionary.checkbox, not _filter_and_select_items
-        # So its file selection is currently distinct. This is intentional for now.
-        file_choices_for_questionary = [
-            {"name": f"{f['path']} ({f['bytes']} bytes)", "value": str(f['id'])}
-            for f in files
+        def torrent_file_display_func(file_item: Dict[str, Any]) -> str:
+            return f"{file_item['path']} ({file_item['bytes']} bytes)"
+        
+        torrent_file_special_actions = [
+            {"name": "Back", "value": "back_torrent_file_selection"}
         ]
 
-        if len(file_choices_for_questionary) > 1:
-            selected_files_ids_str = questionary.checkbox(
-                "Select Files to Download:",
-                choices=file_choices_for_questionary,
-            ).ask()
+        selected_file_value = cli_utils._filter_and_select_items(
+            files,
+            torrent_file_display_func,
+            "Select a file to download:",
+            "general_pagination_limit",
+            "torrent files",
+            additional_controls=torrent_file_special_actions,
+            item_value_extractor=lambda f: str(f['id'])
+        )
 
-            if selected_files_ids_str is None:
-                print("Torrent file selection cancelled. Deleting torrent.", file=sys.stderr)
-                rd_client.delete_torrent(torrent_id)
-                _handle_resolved_links(magnet_link, "magnet", [])
-                return
-            if not selected_files_ids_str:
-                print("No files selected. Deleting torrent.", file=sys.stderr)
-                rd_client.delete_torrent(torrent_id)
-                _handle_resolved_links(magnet_link, "magnet", [])
-                return
-            selected_files_ids = [int(file_id) for file_id in selected_files_ids_str]
-            print(f"Selected files: {selected_files_ids}")
-        else:
-            print("Only one file available, automatically selecting it.")
-            selected_files_ids = [int(file_choices_for_questionary[0]['value'])]
-
+        if selected_file_value == "back_torrent_file_selection" or selected_file_value is None:
+            print("Torrent file selection cancelled. Deleting torrent.", file=sys.stderr)
+            rd_client.delete_torrent(torrent_id)
+            _handle_resolved_links(magnet_link, "magnet", [])
+            return
+        
+        selected_files_ids = [int(selected_file_value)]
+        print(f"Selected files: {selected_files_ids}")
 
         print("Selecting files...")
         rd_client.select_torrent_files(torrent_id, selected_files_ids)
@@ -479,12 +478,22 @@ def handle_search():
             handle_url_link(user_input)
         elif IMDB_ID_PATTERN.match(user_input) or IMDB_SERIES_PATTERN.match(user_input):
             print(f"Detected IMDB ID: {user_input}")
-            handle_stremio_search(user_input)
+            imdb_id_base_match = IMDB_SERIES_PATTERN.match(user_input)
+            imdb_id_for_flow = imdb_id_base_match.group(1) if imdb_id_base_match else user_input
+
+            title_details = imdb_api.get_title_details(imdb_id_for_flow, force_fetch=False)
+            if title_details and title_details.get("type") == "tvSeries":
+                selected_imdb_id, selected_season, selected_episode = _get_stremio_search_params_from_imdb(imdb_id_for_flow, "tvSeries")
+                if selected_imdb_id is None:
+                    return
+                handle_stremio_search(user_input, selected_imdb_id=selected_imdb_id, selected_season=selected_season, selected_episode=selected_episode)
+            else:
+                handle_stremio_search(user_input)
         elif GENERAL_TEXT_QUERY_PATTERN.match(user_input) and len(user_input) > 2:
             print(f"Detected general search term: '{user_input}'")
             handle_imdb_title_search(user_input)
         else:
-            print("Invalid input. Please enter a valid URL, Magnet Link, IMDB ID, or a search term (min 3 characters).", file=sys.stderr)
+            print("Invalid input. Please enter a valid URL, Magnet Link, IMDB ID (e.g., tt7660850), or a search term (min 3 characters).", file=sys.stderr)
     except (rd_client.DebridAPIError, stremio_api.StremioAPIError, imdb_api.ImdbAPIError) as e:
         print(f"\nAPI Error during search: {e}", file=sys.stderr)
         entry_type = "search_term"
@@ -538,19 +547,18 @@ def handle_imdb_title_search(query: str):
             rating_info = f"⭐ {rating} ({vote_count})" if rating != "N/A" and vote_count != "N/A" else ""
             return f"[{title_type.capitalize()}] {primary_title} {year_info} {rating_info} (IMDB: {title_item.get('id', 'N/A')})"
         
-        special_controls = [
+        special_controls_for_title_search = [
             {"name": "Force Fetch (Bypass Cache)", "value": "force_fetch_imdb"},
-            # "Back" is handled by _filter_and_select_items's own "Back"
         ]
 
         selected_choice_value = cli_utils._filter_and_select_items(
             titles,
             title_display_func,
             "Select a title:",
-            "imdb_api_results_per_page", # Config key for pagination limit
-            "IMDB titles", # Title for debug/context
-            additional_controls=special_controls,
-            item_value_extractor=lambda t: t # Return the full title dict
+            "imdb_api_results_per_page",
+            "IMDB titles",
+            additional_controls=special_controls_for_title_search,
+            item_value_extractor=lambda t: t
         )
 
         if selected_choice_value == "back_control" or selected_choice_value is None:
@@ -558,9 +566,8 @@ def handle_imdb_title_search(query: str):
             return
         elif selected_choice_value == "force_fetch_imdb":
             print("Forcing fresh fetch from IMDB API...", file=sys.stderr)
-            # Re-call handle_imdb_title_search to restart the process with cache bypass
             handle_imdb_title_search(query)
-            return
+            return 
         elif isinstance(selected_choice_value, dict): # A title object was selected
             selected_title = selected_choice_value
             imdb_id = selected_title.get("id")
@@ -572,28 +579,17 @@ def handle_imdb_title_search(query: str):
                 _handle_resolved_links(query, "search_term", [])
                 return
             
-            print(f"\nSelected IMDB ID: {imdb_id} for '{primary_title}'. Now searching Stremio...")
+            print(f"\nSelected IMDB ID: {imdb_id} for '{primary_title}'.")
             if title_type == "tvSeries":
-                season_input = questionary.text("Enter Season number (e.g., 1) or leave empty for all:").ask()
-                episode_input = questionary.text("Enter Episode number (e.g., 5) or leave empty for all:").ask()
+                selected_imdb_id, selected_season, selected_episode = _get_stremio_search_params_from_imdb(imdb_id, title_type)
+                if selected_imdb_id is None: # User cancelled season/episode selection
+                    _handle_resolved_links(query, "search_term", [])
+                    return
+            else: # movie or other types
+                selected_imdb_id, selected_season, selected_episode = imdb_id, None, None
 
-                stremio_imdb_id_formatted = imdb_id
-                if season_input:
-                    try:
-                        season_num = int(season_input)
-                        stremio_imdb_id_formatted += f":{season_num}"
-                        if episode_input:
-                            episode_num = int(episode_input)
-                            stremio_imdb_id_formatted += f":{episode_num}"
-                    except ValueError:
-                        print("Invalid season/episode number. Proceeding with IMDB ID only.", file=sys.stderr)
-                
-                handle_stremio_search(stremio_imdb_id_formatted)
-            else:
-                handle_stremio_search(imdb_id)
-            return
-        else:
-            print(f"Unexpected selection from filter: {selected_choice_value}", file=sys.stderr)
+            print("Now searching Stremio for selected parameters...")
+            handle_stremio_search(f"IMDB API Search: {query} -> {primary_title}", selected_imdb_id=selected_imdb_id, selected_season=selected_season, selected_episode=selected_episode)
             return
 
 
@@ -603,3 +599,106 @@ def handle_imdb_title_search(query: str):
     except Exception as e:
         print(f"\nAn unexpected error occurred during IMDB title search: {e}", file=sys.stderr)
         _handle_resolved_links(query, "search_term", [])
+
+
+# HELPER FUNCTION FOR INTERACTIVE SEASON/EPISODE SELECTION
+def _get_stremio_search_params_from_imdb(imdb_id: str, title_type: str) -> Tuple[Optional[str], Optional[int], Optional[int]]:
+    """
+    Interactive flow to determine season/episode for a TV series.
+    Returns (imdb_id, season, episode) or (None, None, None) if cancelled.
+    """
+    selected_season_number: Optional[int] = None
+    selected_episode_number: Optional[int] = None
+    
+    # Interactive Season Selection
+    while True:
+        seasons_response = imdb_api.get_title_seasons(imdb_id, force_fetch=False)
+        # CORRECTED PARSING: Access the "seasons" key from the response_data
+        seasons = seasons_response.get("seasons", []) if isinstance(seasons_response, dict) else []
+        
+        if not seasons:
+            print(f"No seasons found for IMDB ID: {imdb_id}.", file=sys.stderr)
+            if questionary.confirm("No seasons found. Proceed to Stremio search without specific season/episode?").ask():
+                return imdb_id, None, None
+            return None, None, None # Cancel entire flow
+
+        def season_display_func(season_item: Dict[str, Any]) -> str:
+            season_num = season_item.get("season", "N/A") # Corrected key is "season"
+            episode_count = season_item.get("episodeCount", 0) # Corrected key is "episodeCount"
+            return f"Season {season_num} ({episode_count} episodes)"
+
+        season_special_controls = [
+            {"name": "Force Fetch Seasons (Bypass Cache)", "value": "force_fetch_seasons"},
+            {"name": "Search ALL Seasons (no specific season/episode)", "value": "all_seasons_stremio_search"},
+        ]
+
+        selected_season_choice_value = cli_utils._filter_and_select_items(
+            seasons,
+            season_display_func,
+            f"Select a season for '{imdb_id}' or an action:",
+            "imdb_api_results_per_page", # Using this for pagination limit
+            "seasons",
+            additional_controls=season_special_controls,
+            item_value_extractor=lambda s: int(s.get("season")) if s.get("season") is not None else None # Corrected key and type conversion
+        )
+
+        if selected_season_choice_value == "back_control" or selected_season_choice_value is None:
+            return None, None, None
+        elif selected_season_choice_value == "force_fetch_seasons":
+            print("Forcing fresh fetch for seasons...", file=sys.stderr)
+            imdb_api.get_title_seasons(imdb_id, force_fetch=True)
+            continue
+        elif selected_season_choice_value == "all_seasons_stremio_search":
+            print("Proceeding to Stremio search for all seasons.", file=sys.stderr)
+            return imdb_id, None, None
+        else:
+            selected_season_number = selected_season_choice_value
+            break
+
+    if selected_season_number is not None:
+        # Interactive Episode Selection
+        while True:
+            episodes_response = imdb_api.get_season_episodes(imdb_id, selected_season_number, force_fetch=False)
+            # CORRECTED PARSING: Access the "episodes" key from the response_data
+            episodes = episodes_response.get("episodes", []) if isinstance(episodes_response, dict) else []
+            
+            if not episodes:
+                print(f"No episodes found for IMDB ID: {imdb_id}, Season: {selected_season_number}.", file=sys.stderr)
+                if questionary.confirm("No episodes found. Proceed to Stremio search for this season without specific episode?").ask():
+                    return imdb_id, selected_season_number, None
+                return None, None, None
+
+            def episode_display_func(episode_item: Dict[str, Any]) -> str:
+                episode_num = episode_item.get("episodeNumber", "N/A")
+                title = episode_item.get("primaryTitle", "N/A")
+                return f"E{episode_num}: {title}"
+
+            episode_special_controls = [
+                {"name": "Force Fetch Episodes (Bypass Cache)", "value": "force_fetch_episodes"},
+                {"name": "Search ALL Episodes in this Season", "value": "all_episodes_stremio_search"},
+            ]
+
+            selected_episode_choice_value = cli_utils._filter_and_select_items(
+                episodes,
+                episode_display_func,
+                f"Select an episode for S{selected_season_number} or an action:",
+                "imdb_api_results_per_page",
+                f"episodes for S{selected_season_number}",
+                additional_controls=episode_special_controls,
+                item_value_extractor=lambda e: e.get("episodeNumber")
+            )
+
+            if selected_episode_choice_value == "back_control" or selected_episode_choice_value is None:
+                return None, None, None
+            elif selected_episode_choice_value == "force_fetch_episodes":
+                print("Forcing fresh fetch for episodes...", file=sys.stderr)
+                imdb_api.get_season_episodes(imdb_id, selected_season_number, force_fetch=True)
+                continue
+            elif selected_episode_choice_value == "all_episodes_stremio_search":
+                print(f"Proceeding to Stremio search for all episodes in S{selected_season_number}.", file=sys.stderr)
+                return imdb_id, selected_season_number, None
+            else:
+                selected_episode_number = selected_episode_choice_value
+                break
+    
+    return imdb_id, selected_season_number, selected_episode_number
