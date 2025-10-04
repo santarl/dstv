@@ -8,6 +8,27 @@ from pathlib import Path
 from typing import List, Optional, Dict, Any, Tuple, Callable
 
 from . import config
+from . import theme # New import for CUSTOM_STYLE
+
+# For UI styling and colorization
+from colorama import Fore, Back, Style as ColoramaStyle, init # For text colorization, init for Windows
+
+# Initialize colorama for Windows support
+init(autoreset=True)
+
+# CUSTOM_STYLE definition moved to theme.py
+
+
+def colorize_text(text: str, color: Optional[str] = None, bgcolor: Optional[str] = None, style: Optional[str] = None) -> str:
+    """Helper to apply ANSI color codes to text."""
+    parts = []
+    if color: parts.append(getattr(Fore, color.upper(), ''))
+    if bgcolor: parts.append(getattr(Back, bgcolor.upper(), ''))
+    if style: parts.append(getattr(ColoramaStyle, style.upper(), ''))
+    
+    parts.append(text)
+    parts.append(ColoramaStyle.RESET_ALL)
+    return "".join(parts)
 
 
 def _get_filename_from_url(url: str) -> str:
@@ -23,24 +44,24 @@ def _get_filename_from_url(url: str) -> str:
 
 def _execute_command(command: List[str], description: str, blocking: bool = False):
     """Helper to execute an external command."""
-    print(f"\nAttempting to {description} with command: {' '.join(command)}")
+    print(colorize_text(f"\nAttempting to {description} with command: {' '.join(command)}", color='cyan'))
     try:
         if blocking:
             subprocess.run(command, check=True)
-            print(f"{description.capitalize()} complete.")
+            print(colorize_text(f"{description.capitalize()} complete.", color='green'))
         else:
             subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                              stdin=subprocess.DEVNULL, close_fds=True, start_new_session=True)
-            print(f"{description.capitalize()} initiated. It might be running in the background.")
+            print(colorize_text(f"{description.capitalize()} initiated. It might be running in the background.", color='green'))
 
     except FileNotFoundError:
-        print(f"Error: {command[0]} not found. Please check your config.toml 'path' setting and ensure it's in your PATH.", file=sys.stderr)
+        print(colorize_text(f"Error: {command[0]} not found. Please check your config.toml 'path' setting and ensure it's in your PATH.", color='red', style='bright'), file=sys.stderr)
     except subprocess.CalledProcessError as e:
-        print(f"Error during {description}: Command failed with exit code {e.returncode}.", file=sys.stderr)
-        if e.stdout: print(f"Stdout:\n{e.stdout.decode()}", file=sys.stderr)
-        if e.stderr: print(f"Stderr:\n{e.stderr.decode()}", file=sys.stderr)
+        print(colorize_text(f"Error during {description}: Command failed with exit code {e.returncode}.", color='red', style='bright'), file=sys.stderr)
+        if e.stdout: print(colorize_text(f"Stdout:\n{e.stdout.decode()}", color='red'), file=sys.stderr)
+        if e.stderr: print(colorize_text(f"Stderr:\n{e.stderr.decode()}", color='red'), file=sys.stderr)
     except Exception as e:
-        print(f"An unexpected error occurred during {description}: {e}", file=sys.stderr)
+        print(colorize_text(f"An unexpected error occurred during {description}: {e}", color='red', style='bright'), file=sys.stderr)
 
 
 def play_link(link: str, blocking: bool = True):
@@ -55,7 +76,7 @@ def play_link(link: str, blocking: bool = True):
 def play_all_links_as_playlist(links: List[str]):
     """Plays all given direct links as an MPV playlist in a single command."""
     if not links:
-        print("No links to play as playlist.")
+        print(colorize_text("No links to play as playlist.", color='yellow'))
         return
 
     player_settings = config.get_player_settings()
@@ -64,18 +85,18 @@ def play_all_links_as_playlist(links: List[str]):
 
     command = [player_path] + player_args + links
 
-    print(f"\n--- Playing {len(links)} links as playlist with command: {' '.join(command[:5])}... (and {len(links)-5} more links)")
+    print(colorize_text(f"\n--- Playing {len(links)} links as playlist with command: {' '.join(command[:5])}... (and {len(links)-5} more links)", color='cyan'))
     try:
         subprocess.run(command, check=True)
-        print(f"Playlist playback complete.")
+        print(colorize_text(f"Playlist playback complete.", color='green'))
     except FileNotFoundError:
-        print(f"Error: {command[0]} not found. Please check your config.toml 'path' setting and ensure it's in your PATH.", file=sys.stderr)
+        print(colorize_text(f"Error: {command[0]} not found. Please check your config.toml 'path' setting and ensure it's in your PATH.", color='red', style='bright'), file=sys.stderr)
     except subprocess.CalledProcessError as e:
-        print(f"Error during playlist playback: Command failed with exit code {e.returncode}.", file=sys.stderr)
-        if e.stdout: print(f"Stdout:\n{e.stdout.decode()}", file=sys.stderr)
-        if e.stderr: print(f"Stderr:\n{e.stderr.decode()}", file=sys.stderr)
+        print(colorize_text(f"Error during playlist playback: Command failed with exit code {e.returncode}.", color='red', style='bright'), file=sys.stderr)
+        if e.stdout: print(colorize_text(f"Stdout:\n{e.stdout.decode()}", color='red'), file=sys.stderr)
+        if e.stderr: print(colorize_text(f"Stderr:\n{e.stderr.decode()}", color='red'), file=sys.stderr)
     except Exception as e:
-        print(f"An unexpected error occurred during playlist playback: {e}", file=sys.stderr)
+        print(colorize_text(f"An unexpected error occurred during playlist playback: {e}", color='red', style='bright'), file=sys.stderr)
 
 
 def download_link(link: str, output_dir: Optional[Path] = None):
@@ -103,7 +124,7 @@ def download_link(link: str, output_dir: Optional[Path] = None):
         elif "-o" in downloader_args and downloader_args.index("-o") == len(downloader_args) -1:
             command += [str(final_output_path)]
     else:
-        print(f"Error: Unsupported downloader '{default_downloader}'. Please check your config.toml.", file=sys.stderr)
+        print(colorize_text(f"Error: Unsupported downloader '{default_downloader}'. Please check your config.toml.", color='red', style='bright'), file=sys.stderr)
         return
 
     _execute_command(command, f"download link to {filename}" + (f" in {output_dir}" if output_dir else ""), blocking=True)
@@ -133,7 +154,7 @@ def download_all_links(links: List[str], output_dir: Optional[Path] = None):
                 command.append("-O")
         command += links
     else:
-        print(f"Error: Unsupported downloader '{default_downloader}'. Please check your config.toml.", file=sys.stderr)
+        print(colorize_text(f"Error: Unsupported downloader '{default_downloader}'. Please check your config.toml.", color='red', style='bright'), file=sys.stderr)
         return
 
     _execute_command(command, f"download {len(links)} links" + (f" to {output_dir}" if output_dir else ""), blocking=True)
@@ -151,11 +172,11 @@ def copy_link_to_clipboard(link: str):
                 subprocess.run(["xclip", "-selection", "clipboard"], input=link.encode('utf-8'), check=True)
             except FileNotFoundError:
                 subprocess.run(["xsel", "--clipboard", "--input"], input=link.encode('utf-8'), check=True)
-        print("Link copied to clipboard.")
+        print(colorize_text("Link copied to clipboard.", color='green'))
     except FileNotFoundError:
-        print("Clipboard tool not found (e.g., 'xclip' or 'xsel' on Linux). Link not copied.", file=sys.stderr)
+        print(colorize_text("Clipboard tool not found (e.g., 'xclip' or 'xsel' on Linux). Link not copied.", color='yellow', style='bright'), file=sys.stderr)
     except Exception as e:
-        print(f"Error copying link to clipboard: {e}", file=sys.stderr)
+        print(colorize_text(f"Error copying link to clipboard: {e}", color='red', style='bright'), file=sys.stderr)
 
 def copy_multiple_links_to_clipboard(links: List[str]):
     """Copies multiple links (each on a new line) to the system clipboard."""
@@ -170,11 +191,11 @@ def copy_multiple_links_to_clipboard(links: List[str]):
                 subprocess.run(["xclip", "-selection", "clipboard"], input=all_links_str.encode('utf-8'), check=True)
             except FileNotFoundError:
                 subprocess.run(["xsel", "--clipboard", "--input"], input=all_links_str.encode('utf-8'), check=True)
-        print(f"{len(links)} links copied to clipboard.")
+        print(colorize_text(f"{len(links)} links copied to clipboard.", color='green'))
     except FileNotFoundError:
-        print("Clipboard tool not found. Links not copied.", file=sys.stderr)
+        print(colorize_text("Clipboard tool not found. Links not copied.", color='yellow', style='bright'), file=sys.stderr)
     except Exception as e:
-        print(f"Error copying links to clipboard: {e}", file=sys.stderr)
+        print(colorize_text(f"Error copying links to clipboard: {e}", color='red', style='bright'), file=sys.stderr)
 
 
 def _filter_and_select_items(
@@ -212,15 +233,16 @@ def _filter_and_select_items(
                                This is crucial for the caller to know the context for actions like 'filter_rd_cached'.
     """
     if _original_unfiltered_items_for_context is None:
+        # This is the initial call, so 'items' is the original unfiltered list
         _original_unfiltered_items_for_context = items
 
     current_page = 0
-    current_filter_term = ""
+    current_filter_term = "" # Reset filter term for this level of filtering
     
     while True:
         items_per_page = config.load_config().get(pagination_limit_config_key.split('_')[0], {}).get(pagination_limit_config_key, 10)
         
-        total_items_in_current_view = len(items)
+        total_items_in_current_view = len(items) # 'items' is the filtered list for this level
         total_pages = total_items_in_current_view // items_per_page + (1 if total_items_in_current_view % items_per_page > 0 else 0)
 
         start_idx = current_page * items_per_page
@@ -230,21 +252,21 @@ def _filter_and_select_items(
         
         if not page_items:
             if current_page > 0:
-                print(f"No more {title_for_debug} on this page. Going back to previous page.", file=sys.stderr)
+                print(colorize_text(f"No more {title_for_debug} on this page. Going back to previous page.", color='yellow'), file=sys.stderr)
                 current_page = max(0, current_page - 1)
                 continue
             else:
-                if current_filter_term:
-                    print(f"No {title_for_debug} found matching '{current_filter_term}'. Returning to previous filter level or all items.", file=sys.stderr)
-                    return "back_control", items # Signal to go back, passing the current filtered list
-                else:
-                    print(f"No {title_for_debug} available to display.", file=sys.stderr)
-                    return None, items # No items, pass empty list or whatever was there
+                if current_filter_term: # If filter was applied and now no items, go back
+                    print(colorize_text(f"No {title_for_debug} found matching '{current_filter_term}'. Returning to previous filter level or all items.", color='yellow'), file=sys.stderr)
+                    return "back_control", items
+                else: # If no items at all from the start
+                    print(colorize_text(f"No {title_for_debug} available to display.", color='yellow'), file=sys.stderr)
+                    return None, items
 
 
         item_choices = []
         for item in page_items:
-            item_choices.append({"name": display_func(item), "value": item_value_extractor(item)})
+            item_choices.append({"name": display_func(item), "value": item_value_extractor(item)}) # Standard dict choice
         
         control_choices = []
         if current_filter_term:
@@ -268,12 +290,13 @@ def _filter_and_select_items(
 
 
         selected_choice_value = questionary.select(
-            prompt_message,
+            prompt_message, # Removed colorize_text here
             choices=item_choices + control_choices,
+            style=theme.CUSTOM_STYLE # Use theme.CUSTOM_STYLE
         ).ask()
 
         if selected_choice_value == "back_control" or selected_choice_value is None:
-            return "back_control", items # Signal to go back, pass the current filtered list
+            return "back_control", items
         elif selected_choice_value == "next_page_control":
             current_page += 1
             continue
@@ -281,19 +304,23 @@ def _filter_and_select_items(
             current_page = max(0, current_page - 1)
             continue
         elif selected_choice_value == "filter_results_control":
-            filter_term = questionary.text(f"Enter filter term (current: '{current_filter_term}'):").ask()
+            filter_term = questionary.text(
+                colorize_text(f"Enter filter term (current: '{current_filter_term}'):", color='green'),
+                default=current_filter_term,
+                style=theme.CUSTOM_STYLE # Use theme.CUSTOM_STYLE
+            ).ask()
             if filter_term is not None:
                 new_filter_term = filter_term.strip()
                 if new_filter_term:
-                    print(f"Applying filter '{new_filter_term}'...", file=sys.stderr)
+                    print(colorize_text(f"Applying filter '{new_filter_term}'...", color='cyan'), file=sys.stderr)
                     filtered_results_for_next_level = [
                         item for item in items if new_filter_term.lower() in display_func(item).lower()
                     ]
                 else:
-                    print("Filter cleared. Returning to unfiltered list.", file=sys.stderr)
+                    print(colorize_text("Filter cleared. Returning to unfiltered list.", color='yellow'), file=sys.stderr)
                     filtered_results_for_next_level = _original_unfiltered_items_for_context
                 
-                result_value, returned_filtered_list = _filter_and_select_items( # Capture returned list
+                result_value, returned_filtered_list = _filter_and_select_items(
                     filtered_results_for_next_level,
                     display_func,
                     f"{prompt_message} (Filtered by: '{new_filter_term}' ->)",
@@ -305,19 +332,9 @@ def _filter_and_select_items(
                 )
 
                 if result_value == "back_control":
-                    # If 'back_control' from sub-filter, we need to return the list
-                    # that was active *before* the sub-filter was initiated.
-                    # This means the calling function needs to re-evaluate its 'items' based on `returned_filtered_list`
-                    # from the recursive call.
-                    # The immediate `items` parameter to *this* call of `_filter_and_select_items`
-                    # is the correct one to pass back up as the 'current filtered list'.
-                    return "back_control", items # Pass the current list up
+                    return "back_control", items
                 elif result_value is not None:
-                    return result_value, returned_filtered_list # An item or special control was selected, pass the list too
-                # If result_value is None (cancelled), continue current loop
-                # to show the current (possibly filtered) list at the current page.
-                continue # Re-display current filtered list.
-            else:
-                continue # User cancelled filter text input, re-display current list
-        else: # An actual item or an additional control was selected
-            return selected_choice_value, items # Return the value and the list that was active when selected
+                    return result_value, returned_filtered_list
+            continue
+        else:
+            return selected_choice_value, items

@@ -1,28 +1,31 @@
 # src/dstv/history_ui.py
 import questionary
 import datetime
-import re
 import sys
+import re
 from typing import List
 
 from . import history_db
-from . import link_actions_ui
 from . import link_resolver
-from . import cli_utils
+from . import cli_utils # Keep cli_utils for colorize_text
+from . import link_actions_ui # For 'Perform actions' menu
+from . import theme # New import for CUSTOM_STYLE
+
 
 def handle_history_menu():
     """Interactive menu for viewing and managing history entries."""
     while True:
-        print("\n--- History ---")
+        print(cli_utils.colorize_text("\n--- History ---", color='yellow', style='bold'))
         entries = history_db.history_db.get_all_entries()
 
         if not entries:
-            print("No history entries found.")
+            print(cli_utils.colorize_text("No history entries found.", color='yellow'))
             choice = questionary.select(
                 "What would you like to do?",
                 choices=[
                     {"name": "Back", "value": "back"}
-                ]
+                ],
+                style=theme.CUSTOM_STYLE # Use theme.CUSTOM_STYLE
             ).ask()
             if choice == "back" or choice is None:
                 return
@@ -40,16 +43,17 @@ def handle_history_menu():
 
         choice = questionary.select(
             "Select a history entry to view/re-resolve, or an action:",
-            choices=history_choices
+            choices=history_choices,
+            style=theme.CUSTOM_STYLE # Use theme.CUSTOM_STYLE
         ).ask()
 
         if choice == "back" or choice is None:
             return
         
         if choice == "clear_all":
-            if questionary.confirm("Are you sure you want to clear ALL history entries? This cannot be undone.").ask():
+            if questionary.confirm("Are you sure you want to clear ALL history entries? This cannot be undone.", style=theme.CUSTOM_STYLE).ask():
                 history_db.history_db.clear_history()
-                print("All history entries cleared.")
+                print(cli_utils.colorize_text("All history entries cleared.", color='green'))
             continue
 
         selected_entry_index = choice
@@ -57,17 +61,17 @@ def handle_history_menu():
             entry = entries[selected_entry_index]
             _handle_selected_history_entry(entry, selected_entry_index)
         else:
-            print("Invalid selection.")
+            print(cli_utils.colorize_text("Invalid selection.", color='red', style='bright'))
 
 def _handle_selected_history_entry(entry: history_db.HistoryEntry, index: int):
     """Menu to interact with a single history entry."""
     while True:
-        print(f"\n--- History Entry Details (Selected {index+1} of {len(history_db.history_db.get_all_entries())}) ---")
-        print(f"Type: {entry.entry_type.upper()}")
-        print(f"Original Content: {entry.content}")
+        print(cli_utils.colorize_text(f"\n--- History Entry Details (Selected {index+1} of {len(history_db.history_db.get_all_entries())}) ---", color='yellow', style='bold'))
+        print(cli_utils.colorize_text(f"Type: {entry.entry_type.upper()}", color='blue'))
+        print(cli_utils.colorize_text(f"Original Content: {entry.content}", color='blue'))
         timestamp_str = datetime.datetime.fromtimestamp(entry.timestamp).strftime("%Y-%m-%d %H:%M:%S")
-        print(f"Recorded: {timestamp_str}")
-        print(f"Resolved Link Count: {len(entry.resolved_links)}")
+        print(cli_utils.colorize_text(f"Recorded: {timestamp_str}", color='blue'))
+        print(cli_utils.colorize_text(f"Resolved Link Count: {len(entry.resolved_links)}", color='blue'))
 
         entry_actions = [
             {"name": "View Resolved Links", "value": "view_resolved"},
@@ -79,7 +83,8 @@ def _handle_selected_history_entry(entry: history_db.HistoryEntry, index: int):
 
         action_choice = questionary.select(
             "What would you like to do with this entry?",
-            choices=entry_actions
+            choices=entry_actions,
+            style=theme.CUSTOM_STYLE # Use theme.CUSTOM_STYLE
         ).ask()
 
         if action_choice == "back" or action_choice is None:
@@ -87,47 +92,43 @@ def _handle_selected_history_entry(entry: history_db.HistoryEntry, index: int):
         
         if action_choice == "view_resolved":
             if entry.resolved_links:
-                print("\n--- Resolved Links ---")
+                print(cli_utils.colorize_text("\n--- Resolved Links ---", color='cyan'))
                 for i, link in enumerate(entry.resolved_links):
-                    print(f"  {i+1}. {cli_utils._get_filename_from_url(link)} ({link})")
-                print("--------------------")
+                    print(cli_utils.colorize_text(f"  {i+1}. {cli_utils._get_filename_from_url(link)} ({link})", color='green'))
+                print(cli_utils.colorize_text("--------------------", color='cyan'))
             else:
-                print("No resolved links available for this entry.")
+                print(cli_utils.colorize_text("No resolved links available for this entry.", color='yellow'))
             
         elif action_choice == "re_resolve":
-            print(f"Re-resolving: {entry.content}")
+            print(cli_utils.colorize_text(f"Re-resolving: {entry.content}", color='cyan'))
             if entry.entry_type == "magnet":
                 link_resolver.handle_magnet_link(entry.content)
             elif entry.entry_type == "url":
                 link_resolver.handle_url_link(entry.content)
             elif entry.entry_type == "stremio":
-                # For Stremio, content is "Stremio: ttXXXX -> title". We need the ttXXXX part.
                 imdb_match = re.search(r"Stremio: (tt\d{7,8}(?::\d+)?(?::\d+)?)", entry.content)
                 if imdb_match:
                     original_imdb_id_for_search = imdb_match.group(1)
-                    # Re-call handle_stremio_search with original IMDB ID to restart full flow
                     link_resolver.handle_stremio_search(original_imdb_id_for_search)
                 else:
-                    print(f"Could not extract IMDB ID from Stremio history entry: {entry.content}", file=sys.stderr)
+                    print(cli_utils.colorize_text(f"Could not extract IMDB ID from Stremio history entry: {entry.content}", color='red', style='bright'), file=sys.stderr)
             elif entry.entry_type == "search_term":
-                # For search_term, content is "IMDB API Search: query -> title". We need the query part.
                 query_match = re.search(r"IMDB API Search: (.*?) ->", entry.content)
                 if query_match:
                     original_query = query_match.group(1).strip()
-                    # Re-call handle_imdb_title_search with original query to restart full flow
                     link_resolver.handle_imdb_title_search(original_query)
                 else:
-                    print(f"Could not extract search query from IMDB API history entry: {entry.content}", file=sys.stderr)
+                    print(cli_utils.colorize_text(f"Could not extract search query from IMDB API history entry: {entry.content}", color='red', style='bright'), file=sys.stderr)
             
-            print("Re-resolution attempt complete. Check output above.")
+            print(cli_utils.colorize_text("Re-resolution attempt complete. Check output above.", color='green'))
             return
         elif action_choice == "actions":
             if entry.resolved_links:
                 link_actions_ui.show_link_actions_menu(entry.resolved_links)
             else:
-                print("No resolved links available for this entry to perform actions on.")
+                print(cli_utils.colorize_text("No resolved links available for this entry to perform actions on.", color='yellow'))
         elif action_choice == "delete":
-            if questionary.confirm("Are you sure you want to delete this history entry?").ask():
+            if questionary.confirm("Are you sure you want to delete this history entry? ", style=theme.CUSTOM_STYLE).ask():
                 history_db.history_db.delete_entry(index)
-                print("Entry deleted.")
+                print(cli_utils.colorize_text("Entry deleted.", color='green'))
                 return

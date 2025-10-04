@@ -12,7 +12,8 @@ keywords = ["cli", "debrid", "terminal"]
 dependencies = [
     "toml",
     "requests",
-    "questionary"
+    "questionary",
+    "colorama"
 ]
 
 # Define the 'dstv' command-line entry point

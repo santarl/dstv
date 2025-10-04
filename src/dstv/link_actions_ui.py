@@ -6,6 +6,7 @@ from typing import List, Dict, Any, Optional
 from . import config
 from . import cli_utils
 from . import strm_ui
+from . import theme # New import for CUSTOM_STYLE
 
 
 def _show_play_menu(links: List[str]):
@@ -20,7 +21,8 @@ def _show_play_menu(links: List[str]):
 
         choice = questionary.select(
             "Select a link to play:",
-            choices=choices
+            choices=choices,
+            style=theme.CUSTOM_STYLE # Use theme.CUSTOM_STYLE
         ).ask()
 
         if choice == "play_all_playlist":
@@ -42,12 +44,13 @@ def _handle_multiple_selected_downloads(selected_links: List[str]):
                 {"name": "Download sequentially (one by one)", "value": "sequential"},
                 {"name": "Download all at once (pass multiple links to downloader)", "value": "single_command"},
                 {"name": "Back to Download Menu", "value": "back"}
-            ]
+            ],
+            style=theme.CUSTOM_STYLE # Use theme.CUSTOM_STYLE
         ).ask()
 
         if choice == "sequential":
             for i, link in enumerate(selected_links):
-                print(f"\n--- Downloading file {i+1}/{len(selected_links)} ---")
+                print(cli_utils.colorize_text(f"\n--- Downloading file {i+1}/{len(selected_links)} ---", color='blue'))
                 cli_utils.download_link(link)
             return
         elif choice == "single_command":
@@ -64,18 +67,19 @@ def _show_download_menu(links: List[str]):
             {"name": f"{cli_utils._get_filename_from_url(link)}", "value": link} for link in links
         ]
 
-        print("\n--- Download Menu ---")
+        print(cli_utils.colorize_text("\n--- Download Menu ---", color='yellow', style='bold'))
         selected_links_from_checkbox = questionary.checkbox(
-            "Select files to download (press Space to select, Enter to confirm, Esc to cancel):",
+            "Select files to download (Space to select, Enter to confirm, Esc to cancel):",
             choices=download_choices,
+            style=theme.CUSTOM_STYLE # Use theme.CUSTOM_STYLE
         ).ask()
 
         if selected_links_from_checkbox is None:
-            print("Download selection cancelled.")
+            print(cli_utils.colorize_text("Download selection cancelled.", color='yellow'))
             return
 
         if not selected_links_from_checkbox:
-            print("No files selected for download. Returning to download menu.")
+            print(cli_utils.colorize_text("No files selected for download. Returning to download menu.", color='yellow'))
             continue
 
         if len(selected_links_from_checkbox) == 1:
@@ -96,7 +100,8 @@ def _show_copy_menu(links: List[str]):
 
         choice = questionary.select(
             "Select a link to copy:",
-            choices=choices
+            choices=choices,
+            style=theme.CUSTOM_STYLE # Use theme.CUSTOM_STYLE
         ).ask()
 
         if choice == "copy_all":
@@ -122,7 +127,8 @@ def show_link_actions_menu(links: List[str]):
 
         choice = questionary.select(
             "Choose an action for the resolved links:",
-            choices=menu_choices
+            choices=menu_choices,
+            style=theme.CUSTOM_STYLE # Use theme.CUSTOM_STYLE
         ).ask()
 
         if choice == "play_menu":
@@ -132,6 +138,6 @@ def show_link_actions_menu(links: List[str]):
         elif choice == "copy_menu":
             _show_copy_menu(links)
         elif choice == "strm_menu":
-            strm_ui._show_strm_menu(links) # Corrected call: only pass links
+            strm_ui._show_strm_menu(links)
         elif choice == "back" or choice is None:
             return
