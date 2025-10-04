@@ -4,7 +4,7 @@ import sys
 
 from . import config
 from . import rd_client
-from . import interactive_ui as ui # Updated import
+from . import interactive_main # Updated import
 from .config import ConfigError
 
 def main():
@@ -36,12 +36,12 @@ def main():
     should_launch_interactive_ui = args.interactive or (len(sys.argv) == 1)
 
     if should_launch_interactive_ui:
-        if ui.ensure_api_key_configured():
-            ui.interactive_main_menu()
+        if interactive_main.ensure_api_key_configured(): # Call from interactive_main
+            interactive_main.interactive_main_menu() # Call from interactive_main
         else:
             print("Exiting due to unconfigured API key.")
     else:
-        print("\nNon-interactive mode. No commands specified yet for this mode.", file=sys.stderr) # Also print to stderr
+        print("\nNon-interactive mode. No commands specified yet for this mode.", file=sys.stderr)
         print("Use 'dstv --interactive' or 'dstv -i' to launch the UI.", file=sys.stderr)
         print("For help, use 'dstv --help'.", file=sys.stderr)
         sys.exit(1)
