@@ -3,11 +3,11 @@ import subprocess
 import os
 import sys
 import re
+import questionary
 from pathlib import Path
-from typing import List, Optional
+from typing import List, Optional, Dict, Any, Tuple, Callable
 
-from . import config # Import config to get player/downloader settings
-from .config import ConfigError # Might be raised by config.get_..._settings
+from . import config
 
 
 def _get_filename_from_url(url: str) -> str:
@@ -28,7 +28,7 @@ def _execute_command(command: List[str], description: str, blocking: bool = Fals
         if blocking:
             subprocess.run(command, check=True)
             print(f"{description.capitalize()} complete.")
-        else: # Non-blocking (e.g., if we had a non-blocking play option)
+        else:
             subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                              stdin=subprocess.DEVNULL, close_fds=True, start_new_session=True)
             print(f"{description.capitalize()} initiated. It might be running in the background.")
@@ -66,7 +66,7 @@ def play_all_links_as_playlist(links: List[str]):
 
     print(f"\n--- Playing {len(links)} links as playlist with command: {' '.join(command[:5])}... (and {len(links)-5} more links)")
     try:
-        subprocess.run(command, check=True) # This will block until MPV closes
+        subprocess.run(command, check=True)
         print(f"Playlist playback complete.")
     except FileNotFoundError:
         print(f"Error: {command[0]} not found. Please check your config.toml 'path' setting and ensure it's in your PATH.", file=sys.stderr)
@@ -126,8 +126,8 @@ def download_all_links(links: List[str], output_dir: Optional[Path] = None):
         command += downloader_args
         if output_dir:
             if "-o" not in downloader_args and "-O" not in downloader_args:
-                command.append("-O") # Use -O for multiple remote filenames
-            command += [f"--output-dir={output_dir}"] # curl has output-dir for multiple if -O used
+                command.append("-O")
+            command += [f"--output-dir={output_dir}"]
         else:
             if "-o" not in downloader_args and "-O" not in downloader_args:
                 command.append("-O")
@@ -146,7 +146,7 @@ def copy_link_to_clipboard(link: str):
             subprocess.run(["clip"], input=link.encode('utf-8'), check=True)
         elif sys.platform == "darwin":
             subprocess.run(["pbcopy"], input=link.encode('utf-8'), check=True)
-        else: # Linux/WSL, usually requires xclip or xsel
+        else:
             try:
                 subprocess.run(["xclip", "-selection", "clipboard"], input=link.encode('utf-8'), check=True)
             except FileNotFoundError:
@@ -175,3 +175,105 @@ def copy_multiple_links_to_clipboard(links: List[str]):
         print("Clipboard tool not found. Links not copied.", file=sys.stderr)
     except Exception as e:
         print(f"Error copying links to clipboard: {e}", file=sys.stderr)
+
+
+def _filter_and_select_items(
+    items: List[Any],
+    display_func: Callable[[Any], str],
+    prompt_message: str,
+    pagination_limit_config_key: str, # e.g., "stremio_results_per_page"
+    title_for_debug: str,
+    additional_controls: Optional[List[Dict[str, Any]]] = None,
+    item_value_extractor: Callable[[Any], Any] = lambda x: x # How to extract the 'value' from an item
+) -> Optional[Any]:
+    """
+    A reusable utility for displaying items with pagination and interactive filtering.
+    Allows recursive filtering. Uses questionary.select for display and then a text prompt for filtering.
+
+    Returns:
+        The selected item's value, or a special control value (e.g., 'filter_results_control', 'back_control').
+    """
+    current_filtered_items = items # Start with all items
+    current_page = 0
+    current_filter_term = ""
+
+    while True:
+        items_per_page = config.load_config().get(pagination_limit_config_key.split('_')[0], {}).get(pagination_limit_config_key, 10)
+        
+        total_items_to_display = len(current_filtered_items)
+        total_pages = total_items_to_display // items_per_page + (1 if total_items_to_display % items_per_page > 0 else 0)
+
+        start_idx = current_page * items_per_page
+        end_idx = start_idx + items_per_page
+        
+        page_items = current_filtered_items[start_idx:end_idx]
+        
+        if not page_items:
+            if current_page > 0:
+                print(f"No more {title_for_debug} on this page. Going back to previous page.", file=sys.stderr)
+                current_page = max(0, current_page - 1)
+                continue
+            else:
+                if current_filter_term:
+                    print(f"No {title_for_debug} found matching '{current_filter_term}'. Showing all items.", file=sys.stderr)
+                    current_filtered_items = items # Reset filter
+                    current_filter_term = ""
+                    current_page = 0
+                    continue
+                else:
+                    print(f"No {title_for_debug} available to display.", file=sys.stderr)
+                    return None # No items at all
+
+
+        item_choices = []
+        for item in page_items:
+            item_choices.append({"name": display_func(item), "value": item_value_extractor(item)})
+        
+        control_choices = []
+        if current_filter_term:
+            control_choices.append(questionary.Separator(f"--- Filtered by: '{current_filter_term}' ---"))
+
+        control_choices.append(questionary.Separator(f"--- Page {current_page + 1}/{total_pages} (Displaying {total_items_to_display}) ---"))
+
+        if current_page > 0:
+            control_choices.append({"name": "< Previous Page", "value": "prev_page_control"})
+        if end_idx < total_items_to_display:
+            control_choices.append({"name": "Next Page >", "value": "next_page_control"})
+        
+        control_choices.append({"name": "Filter current results", "value": "filter_results_control"})
+        
+        if additional_controls:
+            control_choices.extend(additional_controls)
+
+        control_choices.append({"name": "Back", "value": "back_control"})
+
+
+        selected_choice_value = questionary.select(
+            prompt_message,
+            choices=item_choices + control_choices,
+        ).ask()
+
+        if selected_choice_value == "back_control" or selected_choice_value is None:
+            return None
+        elif selected_choice_value == "next_page_control":
+            current_page += 1
+            continue
+        elif selected_choice_value == "prev_page_control":
+            current_page = max(0_0, current_page - 1) # Ensure min 0
+            continue
+        elif selected_choice_value == "filter_results_control":
+            filter_term = questionary.text(f"Enter filter term (current: '{current_filter_term}'):").ask()
+            if filter_term is not None: # Allow empty string to clear filter
+                current_filter_term = filter_term.strip()
+                if current_filter_term:
+                    print(f"Applying filter '{current_filter_term}'...", file=sys.stderr)
+                    current_filtered_items = [
+                        item for item in items if current_filter_term.lower() in display_func(item).lower()
+                    ]
+                else: # Clear filter
+                    print("Filter cleared. Showing all items.", file=sys.stderr)
+                    current_filtered_items = items
+                current_page = 0 # Reset page after filtering
+            continue # Re-display current page with (newly) filtered results
+        else: # An actual item or an additional control was selected
+            return selected_choice_value
