@@ -4,7 +4,7 @@ import os
 import sys
 import re
 from pathlib import Path
-from typing import List, Dict, Any # Removed Callable as callbacks are no longer passed
+from typing import List, Dict, Any
 
 from . import config
 from .config import ConfigError
@@ -74,12 +74,10 @@ def download_and_create_local_strm(direct_links: List[str]):
         print(f"\nDownloading {i+1}/{len(direct_links)}: {filename_base}...")
         
         try:
-            # Use cli_utils.download_link directly, ensuring it saves to the specified output_dir
             cli_utils.download_link(link, output_dir=download_path_for_strm)
-            downloaded_local_paths.append(local_file_path) # Assume success if no exception
+            downloaded_local_paths.append(local_file_path)
         except Exception as e:
             print(f"Error downloading {filename_base}: {e}", file=sys.stderr)
-            # Continue to next link or handle failure
 
     success_strm_count = 0
     if downloaded_local_paths:
@@ -90,36 +88,68 @@ def download_and_create_local_strm(direct_links: List[str]):
     print(f"Created {success_strm_count}/{len(downloaded_local_paths)} local .strm files.")
 
 
-def _show_strm_menu(links: List[str]): # Corrected signature: only takes 'links'
-    """Menu for .strm file operations, persists until 'Back'."""
+def _show_create_remote_strm_menu(links: List[str]):
+    """Menu for creating .strm files linking to remote media."""
     while True:
-        choices = [
-            {"name": f"Create .strm with Decrypted Link (for {cli_utils._get_filename_from_url(link)})", "value": f"direct_strm|{link}"} for link in links
+        remote_strm_choices = [
+            {"name": f"Create .strm for: {cli_utils._get_filename_from_url(link)}", "value": link} for link in links
         ]
         if len(links) > 1:
-            choices.append({"name": "Create ALL .strm with Decrypted Links", "value": "direct_strm_all"})
-            choices.append({"name": "Download Files & Create Local .strm (ALL)", "value": "download_local_strm_all"})
-        
-        if len(links) == 1:
-            choices.append({"name": "Download File & Create Local .strm", "value": "download_local_strm_single"})
-
-        choices.append({"name": "Back", "value": "back"})
+            remote_strm_choices.append({"name": "Create .strm for ALL remote media", "value": "create_strm_all"})
+        remote_strm_choices.append({"name": "Back", "value": "back"})
 
         choice = questionary.select(
-            "Select an .strm file operation:",
-            choices=choices
+            "Create .strm files (linking to remote media):",
+            choices=remote_strm_choices
         ).ask()
 
-        if choice == "back" or choice is None:
-            return
-
-        if choice == "direct_strm_all":
+        if choice == "create_strm_all":
             create_strm_from_direct_link(links)
-        elif choice == "download_local_strm_all":
+        elif choice == "back" or choice is None:
+            return
+        else: # Individual link selected
+            create_strm_from_direct_link([choice])
+
+
+def _show_download_local_strm_menu(links: List[str]):
+    """Menu for downloading media locally and then creating .strm files."""
+    while True:
+        local_strm_choices = [
+            {"name": f"Download & Create .strm for: {cli_utils._get_filename_from_url(link)}", "value": link} for link in links
+        ]
+        if len(links) > 1:
+            local_strm_choices.append({"name": "Download & Create .strm for ALL local media", "value": "download_local_strm_all"})
+        local_strm_choices.append({"name": "Back", "value": "back"})
+
+        choice = questionary.select(
+            "Download media locally & Create .strm files (linking to local media):",
+            choices=local_strm_choices
+        ).ask()
+
+        if choice == "download_local_strm_all":
             download_and_create_local_strm(links)
-        elif choice == "download_local_strm_single" and len(links) == 1:
-            download_and_create_local_strm(links)
-        elif choice.startswith("direct_strm|"):
-            _, link = choice.split("|", 1)
-            create_strm_from_direct_link([link])
+        elif choice == "back" or choice is None:
+            return
+        else: # Individual link selected
+            download_and_create_local_strm([choice])
+
+
+def _show_strm_menu(links: List[str]):
+    """Main menu for .strm file operations, offering two categories."""
+    while True:
+        choice = questionary.select(
+            ".strm File Operations:",
+            choices=[
+                {"name": "Create .strm files (linking to remote media)", "value": "remote_strm"},
+                {"name": "Download media locally & Create .strm files (linking to local media)", "value": "local_strm"},
+                {"name": "Back", "value": "back"}
+            ]
+        ).ask()
+
+        if choice == "remote_strm":
+            _show_create_remote_strm_menu(links)
+        elif choice == "local_strm":
+            _show_download_local_strm_menu(links)
+        elif choice == "back" or choice is None:
+            return
         # Loop continues
