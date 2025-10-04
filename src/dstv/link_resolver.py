@@ -1,4 +1,4 @@
-    # src/dstv/link_resolver.py
+# src/dstv/link_resolver.py
 import time
 import re
 import questionary
@@ -8,16 +8,21 @@ from typing import List, Dict, Any, Optional
 from . import config
 from . import rd_client
 from .config import ConfigError
-from . import cli_utils # Import cli_utils for filename and download/play/copy functions
-from . import link_actions_ui # Import link_actions_ui for showing menus
+from . import cli_utils
+from . import link_actions_ui
+from . import history_db # New import
 
 
 # Regex patterns for identifying input types
 MAGNET_PATTERN = re.compile(r"^magnet:\?xt=urn:btih:[a-zA-Z0-9]{40,}.*$")
 URL_PATTERN = re.compile(r"^https?://.*$")
 
-def _handle_resolved_links(final_direct_links: List[str]):
-    """Handles the resolved direct links based on config or user interaction."""
+def _handle_resolved_links(original_content: str, entry_type: str, final_direct_links: List[str]): # Added args
+    """Handles the resolved direct links based on config or user interaction, and records history."""
+    
+    # Record history *before* action, so even if action fails, resolution is logged
+    history_db.history_db.add_entry(entry_type, original_content, final_direct_links) # Record history
+
     if not final_direct_links:
         print("No final direct links found to process.")
         return
@@ -35,7 +40,7 @@ def _handle_resolved_links(final_direct_links: List[str]):
         else:
             print("Default action 'download' for multiple links: Downloading all at once with multiple links as arguments.")
             cli_utils.download_all_links(final_direct_links)
-    else: # "ask" or invalid default_action
+    else:
         link_actions_ui.show_link_actions_menu(final_direct_links)
 
 
@@ -46,6 +51,7 @@ def handle_magnet_link(magnet_link: str):
     torrent_id = torrent_add_response.get("id")
     if not torrent_id:
         print("Failed to add magnet link. Response:", torrent_add_response)
+        _handle_resolved_links(magnet_link, "magnet", []) # Record failure to resolve
         return
 
     print(f"Magnet added. Torrent ID: {torrent_id}")
@@ -63,16 +69,19 @@ def handle_magnet_link(magnet_link: str):
                 break
         except rd_client.DebridAPIError as e:
             print(f"Error fetching torrent info: {e}", file=sys.stderr)
+            _handle_resolved_links(magnet_link, "magnet", []) # Record failure to resolve
             return
 
     if not torrent_info:
         print("Could not retrieve torrent info after multiple attempts.")
+        _handle_resolved_links(magnet_link, "magnet", []) # Record failure to resolve
         return
 
     if status == "waiting_files_selection":
         files = torrent_info.get("files", [])
         if not files:
             print("No files found in torrent or failed to retrieve file list.")
+            _handle_resolved_links(magnet_link, "magnet", []) # Record failure to resolve
             return
 
         file_choices_for_questionary = [
@@ -86,13 +95,15 @@ def handle_magnet_link(magnet_link: str):
                 choices=file_choices_for_questionary,
             ).ask()
 
-            if selected_files_ids_str is None: # User pressed Esc
+            if selected_files_ids_str is None:
                 print("Torrent file selection cancelled. Deleting torrent.")
                 rd_client.delete_torrent(torrent_id)
+                _handle_resolved_links(magnet_link, "magnet", []) # Record cancellation
                 return
-            if not selected_files_ids_str: # No files selected, but confirmed
+            if not selected_files_ids_str:
                 print("No files selected. Deleting torrent.")
                 rd_client.delete_torrent(torrent_id)
+                _handle_resolved_links(magnet_link, "magnet", []) # Record cancellation
                 return
             selected_files_ids = [int(file_id) for file_id in selected_files_ids_str]
             print(f"Selected files: {selected_files_ids}")
@@ -115,9 +126,11 @@ def handle_magnet_link(magnet_link: str):
                     break
             except rd_client.DebridAPIError as e:
                 print(f"Error fetching torrent info during download check: {e}", file=sys.stderr)
+                _handle_resolved_links(magnet_link, "magnet", []) # Record failure to resolve
                 return
         else:
             print("Torrent did not reach 'downloaded' status in time.")
+            _handle_resolved_links(magnet_link, "magnet", []) # Record timeout failure
             return
 
     if status == "downloaded":
@@ -144,16 +157,20 @@ def handle_magnet_link(magnet_link: str):
             sys.stdout.flush()
             print("Direct link fetching complete.")
             
-            _handle_resolved_links(final_direct_links)
+            _handle_resolved_links(magnet_link, "magnet", final_direct_links)
         else:
             print("Torrent processed, but no intermediate links found.")
+            _handle_resolved_links(magnet_link, "magnet", []) # Record no links found
 
     elif status == "error" or status == "magnet_error":
         print(f"Torrent processing failed with status: {status}")
         if torrent_info.get("hash"):
             print(f"Error details: {torrent_info['hash']}")
+        _handle_resolved_links(magnet_link, "magnet", []) # Record torrent processing error
     else:
         print(f"Torrent finished with unexpected status: {status}")
+        _handle_resolved_links(magnet_link, "magnet", []) # Record unexpected status
+
 
 def handle_url_link(url: str):
     """Processes a direct URL link."""
@@ -162,9 +179,10 @@ def handle_url_link(url: str):
     direct_link = unrestrict_response.get("download")
     if direct_link:
         print(f"\nDirect Link: {direct_link}")
-        _handle_resolved_links([direct_link])
+        _handle_resolved_links(url, "url", [direct_link]) # Record success
     else:
         print("Failed to unrestrict link. Response:", unrestrict_response)
+        _handle_resolved_links(url, "url", []) # Record failure
 
 def handle_search():
     """Handles the search logic for URLs or magnet links."""
@@ -188,10 +206,14 @@ def handle_search():
             handle_url_link(user_input)
         else:
             print("Invalid input. Please enter a valid URL or Magnet Link.")
+            # No resolution, so no history entry for invalid input
     except rd_client.DebridAPIError as e:
         print(f"\nDebrid API Error during search: {e}")
+        # If the error prevents resolution, history should capture failed attempt
+        _handle_resolved_links(user_input, "url" if URL_PATTERN.match(user_input) else "magnet", [])
     except ConfigError as e:
         print(f"\nConfiguration error: {e}")
         print("Please ensure your API key is correctly set before using search.")
     except Exception as e:
         print(f"\nAn unexpected error occurred during search: {e}")
+        _handle_resolved_links(user_input, "url" if URL_PATTERN.match(user_input) else "magnet", [])

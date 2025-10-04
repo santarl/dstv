@@ -6,6 +6,7 @@ from typing import Dict, Any, Tuple, List
 
 CONFIG_FILE_NAME = "dstv.toml"
 CONFIG_DIR_NAME = "dstv"
+HISTORY_FILE_NAME = "history.jsonl" # New: History file name
 
 class ConfigError(Exception):
     """Custom exception for configuration related errors."""
@@ -13,9 +14,18 @@ class ConfigError(Exception):
 
 def get_config_path() -> Path:
     """
-    Determines the path to the configuration file, consistently using ~/.config.
+    Determines the path to the main configuration file, consistently using ~/.config.
     """
     return Path.home() / ".config" / CONFIG_DIR_NAME / CONFIG_FILE_NAME
+
+def get_history_file_path() -> Path: # New function
+    """
+    Determines the path to the history file.
+    """
+    config_dir = Path.home() / ".config" / CONFIG_DIR_NAME
+    config_dir.mkdir(parents=True, exist_ok=True) # Ensure config dir exists for history
+    return config_dir / HISTORY_FILE_NAME
+
 
 def _ensure_config_file_exists() -> Tuple[Path, Path]:
     """
@@ -36,8 +46,9 @@ def _ensure_config_file_exists() -> Tuple[Path, Path]:
                 "api_key": "YOUR_RD_API_KEY_HERE"
             },
             "general": {
-                "default_action": "ask", # Options: "play", "download", "ask"
-                "enable_strm_options": False # New: Enable/disable .strm file operations
+                "default_action": "ask",
+                "enable_strm_options": False,
+                "history_limit": 100 # New: Limit for history entries
             },
             "player": {
                 "default": "mpv",
@@ -51,9 +62,9 @@ def _ensure_config_file_exists() -> Tuple[Path, Path]:
                 "curl_path": "curl",
                 "curl_args": "-L"
             },
-            "strm": { # New section for .strm file operations
-                "strm_output_path": "./strm_files", # Default path for .strm files
-                "download_path_for_strm_creation": "./downloads_for_strm" # Path to download to BEFORE strm creation
+            "strm": {
+                "strm_output_path": "./strm_files",
+                "download_path_for_strm_creation": "./downloads_for_strm"
             }
         }
         with open(config_path, "w") as f:
@@ -82,7 +93,7 @@ def load_config() -> Dict[str, Any]:
     if "general" not in config_data: config_data["general"] = {}
     if "player" not in config_data: config_data["player"] = {}
     if "downloader" not in config_data: config_data["downloader"] = {}
-    if "strm" not in config_data: config_data["strm"] = {} # New strm section
+    if "strm" not in config_data: config_data["strm"] = {}
 
     # Add default values for new settings if they are missing
     if "api_key" not in config_data["rd"]:
@@ -90,8 +101,10 @@ def load_config() -> Dict[str, Any]:
     
     if "default_action" not in config_data["general"]:
         config_data["general"]["default_action"] = "ask"
-    if "enable_strm_options" not in config_data["general"]: # New general setting
+    if "enable_strm_options" not in config_data["general"]:
         config_data["general"]["enable_strm_options"] = False
+    if "history_limit" not in config_data["general"]: # New history limit setting
+        config_data["general"]["history_limit"] = 100
 
     if "default" not in config_data["player"]:
         config_data["player"]["default"] = "mpv"
@@ -111,7 +124,7 @@ def load_config() -> Dict[str, Any]:
     if "curl_args" not in config_data["downloader"]:
         config_data["curl_args"] = "-L"
 
-    if "strm_output_path" not in config_data["strm"]: # New strm settings
+    if "strm_output_path" not in config_data["strm"]:
         config_data["strm"]["strm_output_path"] = "./strm_files"
     if "download_path_for_strm_creation" not in config_data["strm"]:
         config_data["strm"]["download_path_for_strm_creation"] = "./downloads_for_strm"
@@ -119,13 +132,13 @@ def load_config() -> Dict[str, Any]:
 
     return config_data
 
-def save_config_value(section: str, key: str, value: Any) -> None: # Value can be bool now
+def save_config_value(section: str, key: str, value: Any) -> None:
     """
     Saves a specific configuration value to the dstv.toml file.
     Creates sections if they don't exist.
     """
     config_path, _ = _ensure_config_file_exists()
-    config_data = load_config() # Load current config to merge
+    config_data = load_config()
 
     if section not in config_data:
         config_data[section] = {}
@@ -166,9 +179,13 @@ def get_default_action() -> str:
     """Retrieves the default action ('play', 'download', 'ask')."""
     return load_config().get("general", {}).get("default_action", "ask")
 
-def get_enable_strm_options() -> bool: # New getter
+def get_enable_strm_options() -> bool:
     """Retrieves whether .strm file options are enabled."""
     return load_config().get("general", {}).get("enable_strm_options", False)
+
+def get_history_limit() -> int: # New getter
+    """Retrieves the history limit."""
+    return load_config().get("general", {}).get("history_limit", 100)
 
 def get_player_settings() -> Dict[str, str]:
     """Retrieves player configuration."""
@@ -200,7 +217,7 @@ def get_downloader_settings() -> Dict[str, str]:
         "args": downloader_config.get(args_key, "")
     }
 
-def get_strm_settings() -> Dict[str, str]: # New getter
+def get_strm_settings() -> Dict[str, str]:
     """Retrieves .strm file configuration."""
     config_data = load_config()
     strm_config = config_data.get("strm", {})
@@ -210,7 +227,6 @@ def get_strm_settings() -> Dict[str, str]: # New getter
     }
 
 
-# New function to get a list of all configurable items for the menu
 def get_configurable_items() -> List[Dict[str, Any]]:
     """
     Returns a structured list of configurable items with their current values
@@ -218,33 +234,23 @@ def get_configurable_items() -> List[Dict[str, Any]]:
     """
     current_config = load_config()
     
-    # Define the structure of configurable items
-    # 'path' indicates the TOML path (section, key)
-    # 'description' for user-facing text
-    # 'type' can be 'text' or 'select' for questionary, 'password' for API key, 'confirm' for boolean
-    # 'options' for 'select' type
     return [
-        # General
         {"section": "general", "key": "default_action", "description": "Default Action (single/multiple links)", "type": "select", "options": ["ask", "play", "download"], "current": current_config.get("general", {}).get("default_action")},
         {"section": "general", "key": "enable_strm_options", "description": "Enable .strm File Operations", "type": "confirm", "current": current_config.get("general", {}).get("enable_strm_options")},
+        {"section": "general", "key": "history_limit", "description": "History Limit (number of entries)", "type": "text", "current": current_config.get("general", {}).get("history_limit"), "value_type": "int"}, # New
         
-        # Player (MPV)
         {"section": "player", "key": "mpv_path", "description": "MPV Player Path", "type": "text", "current": current_config.get("player", {}).get("mpv_path")},
         {"section": "player", "key": "mpv_args", "description": "MPV Player Arguments", "type": "text", "current": current_config.get("player", {}).get("mpv_args")},
         
-        # Downloader (aria2c)
         {"section": "downloader", "key": "aria2c_path", "description": "aria2c Downloader Path", "type": "text", "current": current_config.get("downloader", {}).get("aria2c_path")},
         {"section": "downloader", "key": "aria2c_args", "description": "aria2c Downloader Arguments", "type": "text", "current": current_config.get("downloader", {}).get("aria2c_args")},
         
-        # Downloader (curl)
         {"section": "downloader", "key": "curl_path", "description": "curl Downloader Path", "type": "text", "current": current_config.get("downloader", {}).get("curl_path")},
         {"section": "downloader", "key": "curl_args", "description": "curl Downloader Arguments", "type": "text", "current": current_config.get("downloader", {}).get("curl_args")},
 
-        # STRM
         {"section": "strm", "key": "strm_output_path", "description": ".strm File Output Path", "type": "text", "current": current_config.get("strm", {}).get("strm_output_path")},
         {"section": "strm", "key": "download_path_for_strm_creation", "description": "Download Path for .strm Creation", "type": "text", "current": current_config.get("strm", {}).get("download_path_for_strm_creation")},
 
-        # Real-Debrid API Key (Special handling for password)
         {"section": "rd", "key": "api_key", "description": "Real-Debrid API Key", "type": "password", "current": "(set)" if current_config.get("rd", {}).get("api_key") and current_config.get("rd", {}).get("api_key") != "YOUR_RD_API_KEY_HERE" else "(not set)"},
     ]
 
@@ -259,6 +265,7 @@ if __name__ == "__main__":
 
         print(f"\nDefault Action: {get_default_action()}")
         print(f"Enable STRM: {get_enable_strm_options()}")
+        print(f"History Limit: {get_history_limit()}")
         player_settings = get_player_settings()
         print(f"Player: {player_settings['default']}, Path: {player_settings['path']}, Args: '{player_settings['args']}'")
         downloader_settings = get_downloader_settings()
@@ -266,15 +273,6 @@ if __name__ == "__main__":
         strm_settings = get_strm_settings()
         print(f"STRM Output Path: {strm_settings['strm_output_path']}")
         print(f"Download Path for STRM Creation: {strm_settings['download_path_for_strm_creation']}")
-
-        print("\nTesting save_config_value (bool)...")
-        old_strm_option = get_enable_strm_options()
-        print(f"Old enable_strm_options: {old_strm_option}")
-        save_config_value("general", "enable_strm_options", not old_strm_option)
-        print(f"New enable_strm_options: {get_enable_strm_options()}")
-        save_config_value("general", "enable_strm_options", old_strm_option) # Restore old
-        print(f"Restored enable_strm_options: {get_enable_strm_options()}")
-
 
         print("\nConfigurable Items:")
         for item in get_configurable_items():

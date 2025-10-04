@@ -5,7 +5,8 @@ from typing import List, Dict, Any, Optional
 
 from . import config
 from . import config_ui
-from . import link_resolver # New import
+from . import link_resolver
+from . import history_ui # New import
 from .config import ConfigError
 
 
@@ -17,13 +18,16 @@ def interactive_main_menu():
             "What would you like to do?",
             choices=[
                 {"name": "Search/Add Link", "value": "search"},
+                {"name": "History", "value": "history"}, # New History option
                 {"name": "Configuration", "value": "config"},
                 {"name": "Exit DSTV", "value": "exit"}
             ],
         ).ask()
 
         if choice == "search":
-            link_resolver.handle_search() # Call from link_resolver
+            link_resolver.handle_search()
+        elif choice == "history": # Handle new history choice
+            history_ui.handle_history_menu()
         elif choice == "config":
             config_ui.handle_config_menu()
         elif choice == "exit" or choice is None:
